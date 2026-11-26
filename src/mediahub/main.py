@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from mediahub import __version__
@@ -23,12 +23,22 @@ from mediahub.integrations.qbittorrent import QBittorrentClient
 from mediahub.logging_config import configure_logging
 from mediahub.providers.indexers import IndexerProvider
 from mediahub.providers.metadata import MetadataProvider
+from mediahub.services.auth import AuthManager
 from mediahub.services.orchestrator import MediaOrchestrator
 from mediahub.services.worker import WorkerManager
 
 logger = logging.getLogger(__name__)
 
 _WEB_DIR = Path(__file__).resolve().parent / "web"
+_PUBLIC_AUTH_PATHS = frozenset(
+    {
+        "/",
+        "/health",
+        "/api/v1/auth/status",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+    }
+)
 
 
 def create_app(
@@ -49,6 +59,7 @@ def create_app(
         db.initialize()
         repo = MediaRepository(db)
         config_manager = RuntimeConfigManager(base_settings, repository=repo)
+        auth_manager = AuthManager(base_settings, repository=repo)
         orchestrator = MediaOrchestrator(
             repository=repo,
             config_manager=config_manager,
@@ -65,6 +76,7 @@ def create_app(
             config_manager=config_manager,
             orchestrator=orchestrator,
             worker_manager=worker_manager,
+            auth_manager=auth_manager,
         )
 
         if base_settings.enable_workers:
@@ -85,6 +97,26 @@ def create_app(
         description="Unified self-hosted media discovery, request, and library automation service.",
         lifespan=lifespan,
     )
+
+    @app_instance.middleware("http")
+    async def require_auth_middleware(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        container: AppContainer | None = getattr(app_instance.state, "container", None)
+        if container is None or not container.auth_manager.enabled:
+            return await call_next(request)
+
+        path = request.url.path
+        if path in _PUBLIC_AUTH_PATHS or path.startswith("/static/"):
+            return await call_next(request)
+
+        if container.auth_manager.authenticate_request(request) is None:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Authentication required"},
+            )
+        return await call_next(request)
+
     app_instance.include_router(router)
 
     if _WEB_DIR.exists():

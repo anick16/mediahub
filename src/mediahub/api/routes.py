@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -13,6 +13,8 @@ from mediahub.api.deps import AppContainer, get_container
 from mediahub.integrations.jellyfin import JellyfinError
 from mediahub.integrations.qbittorrent import QBittorrentError
 from mediahub.models.schemas import (
+    AuthLoginPayload,
+    AuthStatusResponse,
     ConnectionTestResponse,
     CreateRequestPayload,
     DownloadResponse,
@@ -40,6 +42,7 @@ from mediahub.providers.metadata import (
     MetadataNotConfiguredError,
     MetadataRateLimitError,
 )
+from mediahub.services.auth import SESSION_COOKIE_NAME
 from mediahub.services.naming import render_movie_relative_path, render_tv_relative_path
 from mediahub.services.orchestrator import ResourceNotFoundError
 
@@ -65,9 +68,16 @@ def _map_metadata_error(exc: MetadataError) -> HTTPException:
 
 
 @router.get("/health", response_model=HealthResponse, tags=["operations"])
-async def healthcheck(container: AppContainer = Depends(get_container)) -> Response:
+async def healthcheck(
+    request: Request,
+    container: AppContainer = Depends(get_container),
+) -> Response:
     db_ok = container.db.ping()
     eff = container.config_manager.get_effective()
+    is_authed = (
+        not container.auth_manager.enabled
+        or container.auth_manager.authenticate_request(request) is not None
+    )
     payload = HealthResponse(
         status="ok" if db_ok else "degraded",
         version=__version__,
@@ -75,8 +85,9 @@ async def healthcheck(container: AppContainer = Depends(get_container)) -> Respo
         database_backend=container.db.backend,
         workers=container.worker_manager.status_snapshot(),
         integrations={
+            "auth_enabled": container.auth_manager.enabled,
             "jellyfin_configured": bool(eff.jellyfin_url and eff.jellyfin_api_key),
-            "jellyfin_url": eff.jellyfin_url.rstrip("/") if eff.jellyfin_url else "",
+            "jellyfin_url": eff.jellyfin_url.rstrip("/") if (eff.jellyfin_url and is_authed) else "",
             "qbittorrent_configured": bool(eff.qbittorrent_url),
             "metadata_provider": eff.metadata_provider,
             "tmdb_configured": bool(eff.tmdb_api_key),
@@ -86,6 +97,86 @@ async def healthcheck(container: AppContainer = Depends(get_container)) -> Respo
     )
     code = status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE
     return JSONResponse(status_code=code, content=payload.model_dump())
+
+
+# ------------------------------------------------------------------
+# Authentication
+# ------------------------------------------------------------------
+
+
+@router.get("/api/v1/auth/status", response_model=AuthStatusResponse, tags=["auth"])
+async def auth_status(
+    request: Request,
+    container: AppContainer = Depends(get_container),
+) -> AuthStatusResponse:
+    auth = container.auth_manager
+    if not auth.enabled:
+        return AuthStatusResponse(auth_enabled=False, authenticated=True, username=None)
+    user = auth.authenticate_request(request)
+    return AuthStatusResponse(
+        auth_enabled=True,
+        authenticated=user is not None,
+        username=user,
+    )
+
+
+@router.post("/api/v1/auth/login", response_model=AuthStatusResponse, tags=["auth"])
+async def auth_login(
+    payload: AuthLoginPayload,
+    request: Request,
+    response: Response,
+    container: AppContainer = Depends(get_container),
+) -> Response | AuthStatusResponse:
+    auth = container.auth_manager
+    if not auth.enabled:
+        return AuthStatusResponse(auth_enabled=False, authenticated=True, username=None)
+
+    client_ip = auth.extract_client_ip(request)
+    allowed, retry_after = auth.check_rate_limit(client_ip)
+    if not allowed:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={"detail": f"Too many login attempts. Retry in {retry_after}s."},
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    if not auth.verify_credentials(payload.username, payload.password):
+        auth.record_failure(client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
+
+    auth.clear_failures(client_ip)
+    token = auth.create_session_token(auth.username)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=auth.session_max_age_seconds,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=auth.should_set_secure_cookie(request),
+    )
+    return AuthStatusResponse(
+        auth_enabled=True,
+        authenticated=True,
+        username=auth.username,
+    )
+
+
+@router.post("/api/v1/auth/logout", response_model=AuthStatusResponse, tags=["auth"])
+async def auth_logout(
+    response: Response,
+    container: AppContainer = Depends(get_container),
+) -> AuthStatusResponse:
+    auth = container.auth_manager
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return AuthStatusResponse(
+        auth_enabled=auth.enabled,
+        authenticated=not auth.enabled,
+        username=None,
+    )
 
 
 # ------------------------------------------------------------------

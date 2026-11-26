@@ -19,6 +19,10 @@
     readyItems: [],
     readyFilter: "all",
     readyExpanded: false,
+    authEnabled: false,
+    authenticated: false,
+    dashboardStarted: false,
+    healthTimer: null,
     modalItem: null,
     selectedSeasons: new Set(),
     selectedEpisodes: new Map(), // key "s:e" -> { season_number, episode_number }
@@ -38,10 +42,49 @@
       data = text;
     }
     if (!res.ok) {
+      if (res.status === 401 && state.authEnabled && !path.startsWith("/api/v1/auth/")) {
+        state.authenticated = false;
+        showAuthScreen("Session expired. Please sign in again.");
+      }
       const msg = (data && data.detail) || (data && data.message) || `HTTP ${res.status}`;
       throw new Error(msg);
     }
     return data;
+  }
+
+  function showAuthScreen(message = "") {
+    const screen = document.getElementById("auth-screen");
+    const errEl = document.getElementById("auth-error");
+    const logoutBtn = document.getElementById("btn-logout");
+    if (logoutBtn) logoutBtn.classList.add("hidden");
+    if (errEl) {
+      if (message) {
+        errEl.textContent = message;
+        errEl.classList.remove("hidden");
+      } else {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+    }
+    if (screen) {
+      screen.classList.remove("hidden");
+      const userEl = document.getElementById("auth-username");
+      if (userEl) userEl.focus();
+    }
+  }
+
+  function hideAuthScreen() {
+    const screen = document.getElementById("auth-screen");
+    const errEl = document.getElementById("auth-error");
+    const logoutBtn = document.getElementById("btn-logout");
+    if (screen) screen.classList.add("hidden");
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+    if (logoutBtn) {
+      logoutBtn.classList.toggle("hidden", !state.authEnabled);
+    }
   }
 
   function toast(message, kind = "info") {
@@ -1718,10 +1761,93 @@
     }
   });
 
+  function startDashboard() {
+    hideAuthScreen();
+    refreshHealth();
+    loadReadyMedia();
+    if (!state.dashboardStarted) {
+      state.dashboardStarted = true;
+      loadDiscoverFeed("trending-all");
+      loadRequests();
+      state.healthTimer = window.setInterval(refreshHealth, 30000);
+    } else if (state.activeTab === "requests") {
+      loadRequests();
+    } else if (state.activeTab === "library") {
+      loadLibrary();
+    } else if (state.activeTab === "downloads") {
+      loadDownloadsAndImports();
+    } else if (state.activeTab === "settings") {
+      loadSettings();
+    } else {
+      loadRequests();
+      loadDiscoverFeed(state.currentFeed);
+    }
+  }
+
+  async function bootstrapAuth() {
+    try {
+      const status = await api("/api/v1/auth/status");
+      state.authEnabled = Boolean(status.auth_enabled);
+      state.authenticated = Boolean(status.authenticated);
+      if (state.authEnabled && !state.authenticated) {
+        showAuthScreen();
+        return;
+      }
+      startDashboard();
+    } catch {
+      startDashboard();
+    }
+  }
+
+  const authForm = document.getElementById("auth-login-form");
+  if (authForm) {
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const userEl = document.getElementById("auth-username");
+      const passEl = document.getElementById("auth-password");
+      const submitBtn = document.getElementById("auth-submit");
+      const errEl = document.getElementById("auth-error");
+      if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in...";
+      try {
+        await api("/api/v1/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            username: userEl.value.trim(),
+            password: passEl.value,
+          }),
+        });
+        passEl.value = "";
+        state.authEnabled = true;
+        state.authenticated = true;
+        startDashboard();
+      } catch (err) {
+        showAuthScreen(err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In";
+      }
+    });
+  }
+
+  const logoutBtn = document.getElementById("btn-logout");
+  if (logoutBtn) {
+    logoutBtn.addEventListener("click", async () => {
+      try {
+        await api("/api/v1/auth/logout", { method: "POST" });
+      } catch {
+        // Proceed to locked UI regardless
+      }
+      state.authenticated = false;
+      state.jellyfinUrl = "";
+      showAuthScreen();
+    });
+  }
+
   // Initial load
-  refreshHealth();
-  loadReadyMedia();
-  loadDiscoverFeed("trending-all");
-  loadRequests();
-  setInterval(refreshHealth, 30000);
+  bootstrapAuth();
 })();

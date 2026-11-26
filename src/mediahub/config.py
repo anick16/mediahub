@@ -19,6 +19,8 @@ SECRET_FIELDS: frozenset[str] = frozenset(
         "qbittorrent_password",
         "tmdb_api_key",
         "indexer_api_key",
+        "auth_password",
+        "auth_secret_key",
     }
 )
 
@@ -135,6 +137,13 @@ class Settings(BaseSettings):
     jellyfin_sync_interval_seconds: int = Field(default=300, ge=5)
     download_poll_interval_seconds: int = Field(default=30, ge=2)
     request_process_interval_seconds: int = Field(default=45, ge=5)
+
+    # Optional Web/API Authentication (env-only)
+    auth_username: str = ""
+    auth_password: str = ""
+    auth_secret_key: str = ""
+    auth_session_ttl_hours: int = Field(default=168, ge=1, le=8760)
+    auth_cookie_secure: bool = False
 
 
 class RuntimeConfigManager:

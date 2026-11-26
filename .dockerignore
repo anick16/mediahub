@@ -9,6 +9,7 @@ __pycache__/
 .env.*
 config/
 data/
+docs/
 tests/
 *.db
 *.db-wal

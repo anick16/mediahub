@@ -104,7 +104,8 @@ def test_api_end_to_end_endpoints(media_dirs: dict[str, Path], test_settings: Se
         assert "MediaHub" in home.text
         assert 'data-tab="requests"' in home.text
         assert 'id="ready-section"' in home.text
-        assert "/static/app.js?v=10" in home.text
+        assert 'id="auth-screen"' in home.text
+        assert "/static/app.js?v=11" in home.text
         assert client.get("/static/styles.css").status_code == 200
         assert client.get("/static/app.js").status_code == 200
 

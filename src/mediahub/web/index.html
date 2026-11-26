@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MediaHub — Unified Media Discovery &amp; Library Automation</title>
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -34,6 +34,7 @@
       </div>
       <button class="btn btn-secondary btn-sm" id="btn-sync-jellyfin">Sync Jellyfin</button>
       <button class="btn btn-secondary btn-sm" id="btn-poll-qbit">Poll qBit</button>
+      <button class="btn btn-secondary btn-sm hidden" id="btn-logout">Sign Out</button>
     </div>
   </header>
 
@@ -533,8 +534,32 @@
     </div>
   </div>
 
+  <div class="auth-screen hidden" id="auth-screen" role="dialog" aria-modal="true" aria-labelledby="auth-heading">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark">MH</div>
+        <div>
+          <h2 id="auth-heading">Sign in to MediaHub</h2>
+          <p class="subtitle">Authentication is enabled for this instance.</p>
+        </div>
+      </div>
+      <form class="auth-form" id="auth-login-form">
+        <label>
+          <span>Username</span>
+          <input type="text" id="auth-username" name="username" autocomplete="username" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" id="auth-password" name="password" autocomplete="current-password" required />
+        </label>
+        <div class="auth-error hidden" id="auth-error"></div>
+        <button type="submit" class="btn btn-primary" id="auth-submit">Sign In</button>
+      </form>
+    </div>
+  </div>
+
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

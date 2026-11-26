@@ -1,19 +1,41 @@
 # MediaHub
 
 [![CI](https://github.com/anick16/mediahub/actions/workflows/ci.yml/badge.svg)](https://github.com/anick16/mediahub/actions/workflows/ci.yml)
-[![Publish Docker Image](https://github.com/anick16/mediahub/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/animeshanand/mediahub/actions/workflows/docker-publish.yml)
+[![Publish Docker Image](https://github.com/anick16/mediahub/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/anick16/mediahub/actions/workflows/docker-publish.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **MediaHub** is a consolidated, self-hosted, Dockerized media discovery, request, and library-automation application built to replace separate **Jellyseerr**, **Radarr**, and **Sonarr** instances while integrating directly with **Jellyfin** and **qBittorrent**.
 
 It ships as **one Python/FastAPI service**, **one responsive web dashboard**, and **one unified database** (SQLite in WAL mode by default, or PostgreSQL), running in a lightweight (~62 MB compressed / ~50 MiB RAM) non-root Docker container.
 
-> **Security Note:** MediaHub does not currently include built-in user login. Run it inside a trusted LAN/VPN (e.g., Tailscale/WireGuard) or place it behind reverse-proxy authentication (such as Caddy with Basic Auth, Authelia, or Authentik) before exposing it externally.
+> **Authentication & Security:** Enable built-in login anytime by setting `AUTH_USERNAME` and `AUTH_PASSWORD` in `.env` (uses signed `HttpOnly` session cookies, HTTP Basic Auth for API scripts, and per-IP login rate limiting). If left unset, keep MediaHub inside a trusted LAN/VPN or behind reverse-proxy auth.
+
+---
+
+## Screenshots
+
+### Ready to Watch Shelf & Discovery
+![MediaHub Ready to Watch Shelf](docs/screenshots/ready-to-watch.jpg)
+
+![MediaHub Discover Grid](docs/screenshots/discover.jpg)
+
+### Downloads & Import Pipeline
+![MediaHub Downloads and Imports](docs/screenshots/downloads-imports.jpg)
+
+<details>
+<summary>More Screenshots (Request Queue &amp; Settings)</summary>
+
+![MediaHub Request Queue](docs/screenshots/requests.png)
+
+![MediaHub Settings](docs/screenshots/settings.jpg)
+
+</details>
 
 ---
 
 ## Table of Contents
 
+- [Screenshots](#screenshots)
 - [Objective](#objective)
 - [Features](#features)
   - [Discovery & Request Workflow (Jellyseerr Replacement)](#discovery--request-workflow-jellyseerr-replacement)
@@ -434,16 +456,21 @@ All settings are configurable via environment variables / `.env`, and runtime-ed
 | `JELLYFIN_SYNC_INTERVAL_SECONDS` | `300` | Jellyfin library sync interval |
 | `DOWNLOAD_POLL_INTERVAL_SECONDS` | `30` | qBittorrent poll & import interval |
 | `REQUEST_PROCESS_INTERVAL_SECONDS` | `45` | Approved request retry/search interval |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | `""` / `""` | Optional built-in login credentials (env-only; both non-empty enables auth) |
+| `AUTH_SECRET_KEY` | `""` *(auto)* | Optional HMAC session signing secret (auto-generated & stored in DB if empty) |
+| `AUTH_SESSION_TTL_HOURS` | `168` | Session cookie lifetime in hours (`168` = 7 days) |
+| `AUTH_COOKIE_SECURE` | `false` | Force `Secure` cookie flag (also auto-enabled over HTTPS / `X-Forwarded-Proto: https`) |
 
 ---
 
 ### REST API Overview
 
-Interactive Swagger/OpenAPI documentation is served at **`/docs`**.
+Interactive Swagger/OpenAPI documentation is served at **`/docs`** (protected when built-in auth is enabled).
 
 | Group | Method & Path | Purpose |
 |---|---|---|
-| **Health** | `GET /health` | DB check (`200` / `503`), backend info, worker snapshots, integration flags |
+| **Health & Auth** | `GET /health` | Unauthenticated DB check (`200` / `503`), worker snapshots, integration flags |
+| | `GET /api/v1/auth/status`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` | Session auth status, cookie sign-in (with per-IP rate limiting), and sign-out |
 | **Discover** | `GET /api/v1/discover/trending`, `popular`, `top-rated`, `upcoming` | Browse feeds (`media_type`, `page`) |
 | | `GET /api/v1/discover/search` | Keyword search (`q`, `media_type=multi\|movie\|tv`, `page`) |
 | | `GET /api/v1/discover/{media_type}/{tmdb_id}` | Detailed metadata, cast/crew, seasons, availability |

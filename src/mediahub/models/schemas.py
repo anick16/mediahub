@@ -380,3 +380,14 @@ class ConnectionTestResponse(BaseModel):
 class SyncSummaryResponse(BaseModel):
     action: str
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuthLoginPayload(BaseModel):
+    username: str
+    password: str
+
+
+class AuthStatusResponse(BaseModel):
+    auth_enabled: bool
+    authenticated: bool
+    username: str | None = None
