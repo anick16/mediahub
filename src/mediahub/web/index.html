@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MediaHub — Unified Media Discovery &amp; Library Automation</title>
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-mark">MH</div>
+      <div>
+        <h1>MediaHub</h1>
+        <p class="subtitle">Unified Discovery, Requests &amp; Library Automation</p>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Main navigation">
+      <button class="nav-tab active" data-tab="discover">Discover</button>
+      <button class="nav-tab" data-tab="requests">
+        Requests
+        <span class="nav-badge hidden" id="requests-nav-badge">0</span>
+      </button>
+      <button class="nav-tab" data-tab="library">Library</button>
+      <button class="nav-tab" data-tab="downloads">Downloads &amp; Imports</button>
+      <button class="nav-tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <div class="health-pill" id="health-pill" title="System Health">
+        <span class="health-dot" id="health-dot"></span>
+        <span id="health-label">Checking...</span>
+      </div>
+      <button class="btn btn-secondary btn-sm" id="btn-sync-jellyfin">Sync Jellyfin</button>
+      <button class="btn btn-secondary btn-sm" id="btn-poll-qbit">Poll qBit</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: DISCOVER & REQUESTS -->
+    <section class="tab-panel active" id="tab-discover">
+      <div class="panel-header">
+        <div>
+          <h2>Discover Media</h2>
+          <p class="muted">Search TMDB or browse trending titles with live Jellyfin availability.</p>
+        </div>
+        <form class="search-bar" id="discover-search-form">
+          <input type="text" id="discover-query" placeholder="Search movies or TV shows..." />
+          <select id="discover-media-type">
+            <option value="multi">All Types</option>
+            <option value="movie">Movies</option>
+            <option value="tv">TV Shows</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Search</button>
+        </form>
+      </div>
+
+      <section class="ready-section hidden" id="ready-section" aria-label="Ready to Watch">
+        <div class="ready-header">
+          <div class="ready-title-group">
+            <h3>Ready to Watch</h3>
+            <span class="badge badge-available" id="ready-count">0 ready</span>
+          </div>
+          <div class="row-actions">
+            <div class="segmented" id="ready-filter">
+              <button type="button" class="seg-btn active" data-ready-filter="all">All</button>
+              <button type="button" class="seg-btn" data-ready-filter="movie">Movies</button>
+              <button type="button" class="seg-btn" data-ready-filter="tv">TV</button>
+            </div>
+            <a class="btn btn-secondary btn-sm hidden" id="btn-open-jellyfin" target="_blank" rel="noopener noreferrer">Open Jellyfin ↗</a>
+            <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-ready-toggle">Show All</button>
+          </div>
+        </div>
+        <div class="ready-rail" id="ready-grid"></div>
+      </section>
+
+      <div class="feed-bar">
+        <div class="segmented" id="feed-switcher">
+          <button class="seg-btn active" data-feed="trending-all">Trending</button>
+          <button class="seg-btn" data-feed="popular-movie">Popular Movies</button>
+          <button class="seg-btn" data-feed="popular-tv">Popular TV</button>
+          <button class="seg-btn" data-feed="top-rated-movie">Top Rated Movies</button>
+          <button class="seg-btn" data-feed="top-rated-tv">Top Rated TV</button>
+          <button class="seg-btn" data-feed="upcoming-movie">Upcoming</button>
+        </div>
+        <span class="muted small" id="discover-meta"></span>
+      </div>
+
+      <div class="media-grid" id="discover-grid"></div>
+      <div id="discover-sentinel" class="discover-sentinel" aria-hidden="true"></div>
+
+      <div class="discover-pager hidden" id="discover-pager">
+        <button type="button" class="btn btn-secondary" id="btn-load-more">Load More</button>
+        <span class="muted small" id="discover-page-info"></span>
+      </div>
+    </section>
+
+    <!-- TAB 2: REQUESTS -->
+    <section class="tab-panel" id="tab-requests">
+      <div class="panel-header">
+        <div>
+          <h2>Request Queue</h2>
+          <p class="muted">Track pending, downloading, and completed media requests.</p>
+        </div>
+        <div class="row-actions">
+          <select id="requests-status-filter">
+            <option value="">All Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="downloading">Downloading</option>
+            <option value="completed">Completed</option>
+            <option value="rejected">Rejected</option>
+            <option value="failed">Failed</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" id="btn-process-requests">Process Approved</button>
+          <button class="btn btn-secondary btn-sm" id="btn-refresh-requests">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Title</th>
+                <th>Type</th>
+                <th>Scope</th>
+                <th>Quality</th>
+                <th>Requester</th>
+                <th>Status</th>
+                <th>Notes</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="requests-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: LIBRARY -->
+    <section class="tab-panel" id="tab-library">
+      <div class="panel-header">
+        <div>
+          <h2>Unified Library</h2>
+          <p class="muted">Movies and TV series tracked in one normalized catalog.</p>
+        </div>
+        <div class="row-actions">
+          <input type="text" id="library-search" placeholder="Filter by title..." />
+          <select id="library-type-filter">
+            <option value="">All Types</option>
+            <option value="movie">Movies</option>
+            <option value="tv">TV Shows</option>
+          </select>
+          <select id="library-status-filter">
+            <option value="">All Statuses</option>
+            <option value="available">Available</option>
+            <option value="downloading">Downloading</option>
+            <option value="requested">Requested</option>
+            <option value="missing">Missing</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" id="btn-refresh-library">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Title</th>
+                <th>Type</th>
+                <th>Year</th>
+                <th>Status</th>
+                <th>Monitored</th>
+                <th>Quality</th>
+                <th>Path</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="library-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card section-spacer hidden" id="series-detail-card">
+        <div class="card-header">
+          <div>
+            <h3 id="series-detail-title">Series Episodes</h3>
+            <p class="muted small" id="series-detail-subtitle"></p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btn-close-series-detail">Close</button>
+        </div>
+        <div id="series-seasons-container"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: DOWNLOADS & IMPORTS -->
+    <section class="tab-panel" id="tab-downloads">
+      <div class="panel-header">
+        <div>
+          <h2>Downloads &amp; Import Pipeline</h2>
+          <p class="muted">Live qBittorrent queue and atomic hardlink/move import ledger.</p>
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-primary btn-sm" id="btn-poll-downloads-tab">Poll &amp; Import Now</button>
+          <button class="btn btn-secondary btn-sm" id="btn-refresh-downloads">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Active &amp; Recent Torrents</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Release</th>
+                <th>Media</th>
+                <th>Category</th>
+                <th>Quality</th>
+                <th>Progress</th>
+                <th>Seeding</th>
+                <th>State</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="downloads-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card section-spacer">
+        <div class="card-header">
+          <h3>Import History</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Media</th>
+                <th>Source</th>
+                <th>Destination</th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Recorded</th>
+              </tr>
+            </thead>
+            <tbody id="imports-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SETTINGS -->
+    <section class="tab-panel" id="tab-settings">
+      <div class="panel-header">
+        <div>
+          <h2>Settings</h2>
+          <p class="muted">Configure Jellyfin, qBittorrent, metadata, indexers, paths, and naming rules.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+      </div>
+
+      <form id="settings-form" class="settings-grid">
+        <div class="card">
+          <div class="card-header">
+            <h3>Jellyfin Server</h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-test-jellyfin">Test Connection</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>Jellyfin URL</span>
+              <input type="url" name="jellyfin_url" placeholder="http://jellyfin:8096" />
+            </label>
+            <label>
+              <span>API Key <small class="muted" id="jf-key-status"></small></span>
+              <input type="password" name="jellyfin_api_key" placeholder="Enter API key" autocomplete="off" />
+            </label>
+            <label>
+              <span>Timeout (seconds)</span>
+              <input type="number" step="0.5" min="1" name="jellyfin_timeout_seconds" />
+            </label>
+            <label>
+              <span>Library Sync Interval (s)</span>
+              <input type="number" min="5" name="jellyfin_sync_interval_seconds" />
+            </label>
+          </div>
+          <div class="test-result muted small" id="test-jellyfin-result"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>qBittorrent Client</h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-test-qbit">Test Connection</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>qBittorrent URL</span>
+              <input type="url" name="qbittorrent_url" placeholder="http://qbittorrent:8080" />
+            </label>
+            <label>
+              <span>Username</span>
+              <input type="text" name="qbittorrent_username" />
+            </label>
+            <label>
+              <span>Password <small class="muted" id="qbit-pass-status"></small></span>
+              <input type="password" name="qbittorrent_password" placeholder="Enter password" autocomplete="off" />
+            </label>
+            <label>
+              <span>Movie Category</span>
+              <input type="text" name="qbittorrent_movie_category" />
+            </label>
+            <label>
+              <span>TV Category</span>
+              <input type="text" name="qbittorrent_tv_category" />
+            </label>
+            <label>
+              <span>Torrent Tag</span>
+              <input type="text" name="qbittorrent_tag" />
+            </label>
+          </div>
+          <div class="test-result muted small" id="test-qbit-result"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Metadata &amp; Indexer</h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-test-indexer">Test Indexer</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>Metadata Provider</span>
+              <select name="metadata_provider">
+                <option value="tmdb">TMDB API</option>
+                <option value="mock">Built-in Mock Catalog</option>
+              </select>
+            </label>
+            <label>
+              <span>TMDB API Key / Bearer Token <small class="muted" id="tmdb-key-status"></small></span>
+              <input type="password" name="tmdb_api_key" placeholder="Enter TMDB key" autocomplete="off" />
+            </label>
+            <label>
+              <span>Indexer Provider</span>
+              <select name="indexer_provider">
+                <option value="prowlarr">Prowlarr (All Indexers API)</option>
+                <option value="torznab">Torznab (Single /{id}/api)</option>
+                <option value="mock">Built-in Mock Indexer</option>
+              </select>
+            </label>
+            <label>
+              <span>Indexer URL</span>
+              <input type="url" name="indexer_url" placeholder="http://host.docker.internal:9696" />
+            </label>
+            <label>
+              <span>Indexer API Key <small class="muted" id="indexer-key-status"></small></span>
+              <input type="password" name="indexer_api_key" placeholder="Enter indexer key" autocomplete="off" />
+            </label>
+            <label>
+              <span>Minimum Seeders</span>
+              <input type="number" min="0" name="indexer_min_seeders" />
+            </label>
+          </div>
+          <div class="test-result muted small" id="test-indexer-result"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Storage, Hardlinks &amp; Automation</h3>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>Downloads Root</span>
+              <input type="text" name="downloads_root" />
+            </label>
+            <label>
+              <span>Movies Root</span>
+              <input type="text" name="movies_root" />
+            </label>
+            <label>
+              <span>TV Root</span>
+              <input type="text" name="tv_root" />
+            </label>
+            <label>
+              <span>qBittorrent Remote Path Prefix</span>
+              <input type="text" name="qbittorrent_remote_path_prefix" placeholder="Optional e.g. /downloads" />
+            </label>
+            <label>
+              <span>Import Strategy</span>
+              <select name="import_strategy">
+                <option value="auto">Auto (Hardlink if seeding, Move if idle)</option>
+                <option value="hardlink">Always Hardlink (Fallback Copy)</option>
+                <option value="move">Always Atomic Move</option>
+                <option value="copy">Always Copy</option>
+              </select>
+            </label>
+            <label>
+              <span>Default Quality Profile</span>
+              <select name="default_quality_profile">
+                <option value="2160p">2160p (4K)</option>
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="any">Any (Best Available)</option>
+              </select>
+            </label>
+            <label>
+              <span>Min Video Size (MB)</span>
+              <input type="number" min="0" name="min_video_size_mb" />
+            </label>
+            <label>
+              <span>Download Poll Interval (s)</span>
+              <input type="number" min="2" name="download_poll_interval_seconds" />
+            </label>
+            <label class="checkbox-field">
+              <input type="checkbox" name="auto_approve_requests" />
+              <span>Auto-approve new requests</span>
+            </label>
+            <label class="checkbox-field">
+              <input type="checkbox" name="allow_overwrite_imports" />
+              <span>Allow overwriting existing destination files</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="card settings-full">
+          <div class="card-header">
+            <h3>Quality &amp; Size Limits</h3>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>Max Movie Size (GB, 0 = unlimited)</span>
+              <input type="number" min="0" step="0.5" name="max_movie_size_gb" />
+            </label>
+            <label>
+              <span>Max Episode Size (GB, 0 = unlimited)</span>
+              <input type="number" min="0" step="0.5" name="max_episode_size_gb" />
+            </label>
+            <label>
+              <span>Max Season Pack Size (GB, 0 = unlimited)</span>
+              <input type="number" min="0" step="0.5" name="max_season_pack_size_gb" />
+            </label>
+            <label class="checkbox-field">
+              <input type="checkbox" name="reject_remux" />
+              <span>Skip REMUX releases (avoid 30-80 GB lossless rips)</span>
+            </label>
+            <label class="checkbox-field">
+              <input type="checkbox" name="prefer_x265" />
+              <span>Prefer x265 / HEVC &amp; smaller releases</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="card settings-full">
+          <div class="card-header">
+            <h3>Naming Templates</h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-preview-naming">Preview Paths</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>Movie Naming Template</span>
+              <input type="text" name="movie_naming_template" />
+            </label>
+            <label>
+              <span>TV Naming Template</span>
+              <input type="text" name="tv_naming_template" />
+            </label>
+          </div>
+          <div class="naming-preview" id="naming-preview-box">
+            <div><span class="muted">Movie example:</span> <code id="preview-movie"></code></div>
+            <div><span class="muted">TV example:</span> <code id="preview-tv"></code></div>
+          </div>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <!-- MEDIA DETAILS & REQUEST MODAL -->
+  <div class="modal-backdrop hidden" id="request-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-hero hidden" id="modal-backdrop-hero">
+        <img id="modal-backdrop-img" alt="" />
+        <div class="modal-hero-scrim"></div>
+      </div>
+
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-title">Media Details</h3>
+          <p class="modal-tagline hidden" id="modal-tagline"></p>
+          <p class="muted small" id="modal-subtitle"></p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="modal-close">Close</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-hero-grid">
+          <div class="modal-poster" id="modal-poster"></div>
+          <div class="modal-meta-col">
+            <div class="modal-meta-pills" id="modal-badges"></div>
+            <div class="modal-genres" id="modal-genres"></div>
+            <p id="modal-overview" class="modal-overview"></p>
+            <div class="modal-credits muted small" id="modal-credits"></div>
+            <div class="modal-ext-links" id="modal-links"></div>
+          </div>
+        </div>
+
+        <div class="form-grid modal-controls">
+          <label>
+            <span>Quality Profile</span>
+            <select id="modal-quality">
+              <option value="1080p">1080p</option>
+              <option value="2160p">2160p (4K)</option>
+              <option value="720p">720p</option>
+              <option value="any">Any</option>
+            </select>
+          </label>
+          <label>
+            <span>Requested By</span>
+            <input type="text" id="modal-requester" value="admin" />
+          </label>
+        </div>
+        <div id="modal-tv-seasons" class="hidden">
+          <h4>Select Seasons &amp; Episodes</h4>
+          <p class="muted small">Leave all unchecked to request the full series, or pick seasons/episodes below.</p>
+          <div id="modal-seasons-list" class="seasons-picker"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="modal-cancel">Cancel</button>
+        <button class="btn btn-primary" id="modal-submit">Submit Request</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js?v=10"></script>
+</body>
+</html>

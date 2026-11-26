@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: pytest -v
+
+      - name: Set up Node.js for JS syntax check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check frontend JavaScript syntax
+        run: node --check src/mediahub/web/app.js
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: mediahub:ci
+
+      - name: Boot container in mock mode and verify /health
+        run: |
+          set -euo pipefail
+          tmp_root="$(mktemp -d)"
+          mkdir -p "$tmp_root/config" "$tmp_root/media/downloads" "$tmp_root/media/movies" "$tmp_root/media/tv"
+          chmod -R 0777 "$tmp_root"
+
+          docker run -d --name mediahub-ci \
+            -p 18080:8080 \
+            -e METADATA_PROVIDER=mock \
+            -e INDEXER_PROVIDER=mock \
+            -e ENABLE_WORKERS=false \
+            -v "$tmp_root/config:/config" \
+            -v "$tmp_root/media:/media" \
+            mediahub:ci
+
+          trap 'docker rm -f mediahub-ci >/dev/null 2>&1 || true' EXIT
+
+          for _ in $(seq 1 20); do
+            if body="$(curl -fsS http://127.0.0.1:18080/health 2>/dev/null)"; then
+              echo "$body"
+              echo "$body" | grep -q '"status":"ok"'
+              exit 0
+            fi
+            sleep 1
+          done
+
+          docker logs mediahub-ci
+          exit 1

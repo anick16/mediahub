@@ -1,0 +1,70 @@
+services:
+  mediahub:
+    build: .
+    image: mediahub:latest
+    container_name: mediahub
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8095}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Optional: if Jellyfin/Caddy run in network_mode: "host" and UFW blocks Docker
+    # bridge -> host traffic, comment out `ports` and `extra_hosts` above, uncomment
+    # `network_mode: "host"` below, and set `APP_PORT: "${HOST_PORT:-8095}"`.
+    # network_mode: "host"
+    env_file:
+      - .env
+    environment:
+      APP_PORT: "8080"
+      TZ: "${TZ:-UTC}"
+      DATABASE_URL: "${DATABASE_URL:-sqlite:////config/mediahub.db}"
+      DOWNLOADS_ROOT: "${DOWNLOADS_ROOT:-/media/downloads}"
+      MOVIES_ROOT: "${MOVIES_ROOT:-/media/movies}"
+      TV_ROOT: "${TV_ROOT:-/media/tv}"
+    # Keep SQLite WAL on local disk (/config) and mount ONE shared media root (/media)
+    # so downloads and library folders share one filesystem for zero-copy hardlinks.
+    volumes:
+      - "${CONFIG_DIR:-./config}:/config"
+      - "${MEDIA_DIR:-./data}:/media"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, urllib.request; port = os.environ.get('APP_PORT', '8080'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    # Uncomment if your Jellyfin and qBittorrent containers run on an existing external network:
+    # networks:
+    #   - media-net
+
+  # Optional PostgreSQL sidecar (activate with: docker compose --profile postgres up -d)
+  # Set DATABASE_URL=postgresql://mediahub:CHANGE_ME@postgres:5432/mediahub in .env
+  postgres:
+    image: postgres:16-alpine
+    container_name: mediahub-postgres
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-mediahub}"
+      POSTGRES_USER: "${POSTGRES_USER:-mediahub}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-change-me}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mediahub} -d ${POSTGRES_DB:-mediahub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+
+# networks:
+#   media-net:
+#     external: true
