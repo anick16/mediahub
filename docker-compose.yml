@@ -1,7 +1,7 @@
 services:
   mediahub:
     build: .
-    image: mediahub:latest
+    image: ghcr.io/anick16/mediahub:latest
     container_name: mediahub
     user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped

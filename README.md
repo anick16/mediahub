@@ -1,5 +1,9 @@
 # MediaHub
 
+[![CI](https://github.com/anick16/mediahub/actions/workflows/ci.yml/badge.svg)](https://github.com/anick16/mediahub/actions/workflows/ci.yml)
+[![Publish Docker Image](https://github.com/anick16/mediahub/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/animeshanand/mediahub/actions/workflows/docker-publish.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **MediaHub** is a consolidated, self-hosted, Dockerized media discovery, request, and library-automation application built to replace separate **Jellyseerr**, **Radarr**, and **Sonarr** instances while integrating directly with **Jellyfin** and **qBittorrent**.
 
 It ships as **one Python/FastAPI service**, **one responsive web dashboard**, and **one unified database** (SQLite in WAL mode by default, or PostgreSQL), running in a lightweight (~62 MB compressed / ~50 MiB RAM) non-root Docker container.
@@ -297,10 +301,14 @@ If qBittorrent mounts the same host root at a different container path (for exam
    Edit `.env` to set `MEDIA_DIR` (e.g., `/mnt/media`), `HOST_PORT` (default `8095` to avoid colliding with qBittorrent on `8080`/`8085`), `JELLYFIN_URL`, `JELLYFIN_API_KEY`, `QBITTORRENT_URL`, `QBITTORRENT_USERNAME`, `QBITTORRENT_PASSWORD`, `TMDB_API_KEY` (or `METADATA_PROVIDER=mock`), and `INDEXER_URL` / `INDEXER_API_KEY`.
 
 2. **Start MediaHub (SQLite WAL default):**
+   Pull the pre-built multi-arch image (`ghcr.io/anick16/mediahub:latest`) or build locally:
    ```bash
+   # Pull pre-built image from GHCR (amd64 / arm64)
+   docker compose pull && docker compose up -d
+
+   # Or build from local source
    docker compose up -d --build
    ```
-   *(Or use a pre-built multi-arch image from GitHub Container Registry once published: `image: ghcr.io/<owner>/mediahub:latest`.)*
 
 3. **Or start with the optional PostgreSQL sidecar:**
    Set `DATABASE_URL=postgresql://mediahub:change-me@postgres:5432/mediahub` and `POSTGRES_PASSWORD` in `.env`, then run:
