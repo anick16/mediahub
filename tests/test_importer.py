@@ -147,11 +147,12 @@ def test_cross_filesystem_st_dev_mismatch_and_exdev_fallback(
     dest_seed = movies / "SeededCross (2024)" / "SeededCross (2024) - 1080p.mkv"
 
     real_stat = os.stat
+    movies_resolved = str(movies.resolve())
 
     def fake_stat(path: object, *args: object, **kwargs: object) -> os.stat_result | SimpleNamespace:
         res = real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
         p_str = str(path)
-        if p_str.startswith(str(movies.resolve())):
+        if p_str.startswith(movies_resolved):
             return SimpleNamespace(
                 st_dev=res.st_dev + 999,
                 st_ino=res.st_ino,
@@ -185,9 +186,10 @@ def test_cross_filesystem_st_dev_mismatch_and_exdev_fallback(
     dest_move = movies / "MoveCross (2024)" / "MoveCross (2024) - 1080p.mkv"
 
     real_replace = os.replace
+    src_move_resolved = src_move.resolve()
 
     def fake_replace(a: os.PathLike[str] | str, b: os.PathLike[str] | str) -> None:
-        if Path(a) == src_move.resolve():
+        if Path(a) == src_move_resolved:
             raise OSError(errno.EXDEV, "Invalid cross-device link")
         real_replace(a, b)
 
