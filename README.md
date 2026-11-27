@@ -432,6 +432,7 @@ All settings are configurable via environment variables / `.env`, and runtime-ed
 | Variable | Default | Description |
 |---|---|---|
 | `JELLYFIN_URL` / `JELLYFIN_API_KEY` | `""` / `""` | Jellyfin base URL & API token (`X-Emby-Token`) |
+| `JELLYFIN_PUBLIC_URL` | `""` | Optional browser-reachable URL for **Watch in Jellyfin** links (falls back to `JELLYFIN_URL`) |
 | `JELLYFIN_TIMEOUT_SECONDS` | `15` | Jellyfin HTTP timeout |
 | `QBITTORRENT_URL` | `""` | qBittorrent WebUI URL |
 | `QBITTORRENT_USERNAME` / `QBITTORRENT_PASSWORD` | `""` / `""` | qBittorrent WebUI credentials |

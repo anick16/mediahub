@@ -273,8 +273,12 @@
           </div>
           <div class="form-grid">
             <label>
-              <span>Jellyfin URL</span>
+              <span>Jellyfin URL <small class="muted">(Internal / API)</small></span>
               <input type="url" name="jellyfin_url" placeholder="http://jellyfin:8096" />
+            </label>
+            <label>
+              <span>Public URL <small class="muted">(Browser Watch Links)</small></span>
+              <input type="url" name="jellyfin_public_url" placeholder="Optional e.g. https://jellyfin.home.lab" />
             </label>
             <label>
               <span>API Key <small class="muted" id="jf-key-status"></small></span>

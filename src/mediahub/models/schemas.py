@@ -272,6 +272,7 @@ class SettingsResponse(BaseModel):
     extra_tv_roots: str = ""
     qbittorrent_remote_path_prefix: str
     jellyfin_url: str
+    jellyfin_public_url: str = ""
     jellyfin_api_key: str
     jellyfin_api_key_configured: bool
     jellyfin_timeout_seconds: float
@@ -318,6 +319,7 @@ class SettingsUpdatePayload(BaseModel):
     extra_tv_roots: str | None = None
     qbittorrent_remote_path_prefix: str | None = None
     jellyfin_url: str | None = None
+    jellyfin_public_url: str | None = None
     jellyfin_api_key: str | None = None
     clear_jellyfin_api_key: bool = False
     jellyfin_timeout_seconds: float | None = None

@@ -163,6 +163,18 @@ def test_api_end_to_end_endpoints(media_dirs: dict[str, Path], test_settings: Se
         assert persisted_settings["max_movie_size_gb"] == 6.5
         assert persisted_settings["prefer_x265"] is True
 
+        # Health endpoint exposes jellyfin_url when public URL is unset, then prefers jellyfin_public_url
+        assert client.get("/health").json()["integrations"]["jellyfin_url"] == "http://jellyfin:8096"
+        pub_res = client.put(
+            "/api/v1/settings",
+            json={"jellyfin_public_url": "https://jellyfin.home.lab/"},
+        )
+        assert pub_res.status_code == 200
+        assert pub_res.json()["jellyfin_url"] == "http://jellyfin:8096"
+        assert pub_res.json()["jellyfin_public_url"] == "https://jellyfin.home.lab/"
+        assert client.get("/health").json()["integrations"]["jellyfin_url"] == "https://jellyfin.home.lab"
+        client.put("/api/v1/settings", json={"jellyfin_public_url": ""})
+
         # Root folders API & extra named folders persistence
         kids_dir = media_dirs["root"] / "media" / "kids_movies"
         kids_dir.mkdir(parents=True, exist_ok=True)

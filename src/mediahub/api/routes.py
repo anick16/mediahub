@@ -82,6 +82,7 @@ async def healthcheck(
         not container.auth_manager.enabled
         or container.auth_manager.authenticate_request(request) is not None
     )
+    public_jf_url = (eff.jellyfin_public_url.strip() or eff.jellyfin_url.strip()).rstrip("/")
     payload = HealthResponse(
         status="ok" if db_ok else "degraded",
         version=__version__,
@@ -91,7 +92,7 @@ async def healthcheck(
         integrations={
             "auth_enabled": container.auth_manager.enabled,
             "jellyfin_configured": bool(eff.jellyfin_url and eff.jellyfin_api_key),
-            "jellyfin_url": eff.jellyfin_url.rstrip("/") if (eff.jellyfin_url and is_authed) else "",
+            "jellyfin_url": public_jf_url if (public_jf_url and is_authed) else "",
             "qbittorrent_configured": bool(eff.qbittorrent_url),
             "metadata_provider": eff.metadata_provider,
             "tmdb_configured": bool(eff.tmdb_api_key),

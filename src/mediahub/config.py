@@ -35,6 +35,7 @@ RUNTIME_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "extra_tv_roots",
         "qbittorrent_remote_path_prefix",
         "jellyfin_url",
+        "jellyfin_public_url",
         "jellyfin_api_key",
         "jellyfin_timeout_seconds",
         "qbittorrent_url",
@@ -101,6 +102,7 @@ class Settings(BaseSettings):
 
     # Jellyfin
     jellyfin_url: str = ""
+    jellyfin_public_url: str = ""
     jellyfin_api_key: str = ""
     jellyfin_timeout_seconds: float = Field(default=15.0, gt=0.5, le=120.0)
 
