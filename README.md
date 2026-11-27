@@ -424,6 +424,7 @@ All settings are configurable via environment variables / `.env`, and runtime-ed
 | `DOWNLOADS_ROOT` | `/media/downloads` | Completed torrent root inside the container |
 | `MOVIES_ROOT` | `/media/movies` | Jellyfin Movies root inside the container |
 | `TV_ROOT` | `/media/tv` | Jellyfin TV root inside the container |
+| `EXTRA_MOVIE_ROOTS` / `EXTRA_TV_ROOTS` | `""` / `""` | Additional named folders (`Name=/path`, newline or comma separated; e.g., `Kids Movies=/media/kids_movies`) |
 | `QBITTORRENT_REMOTE_PATH_PREFIX` | `""` | Optional prefix stripped from qBittorrent `content_path` before joining `DOWNLOADS_ROOT` |
 
 #### Integrations, Providers & Automation
@@ -480,10 +481,10 @@ Interactive Swagger/OpenAPI documentation is served at **`/docs`** (protected wh
 | **Library** | `GET /api/v1/library`, `GET /api/v1/library/{id}` | List library items or fetch TV seasons/episodes |
 | | `GET /api/v1/jellyfin/image/{item_id}` | Proxy Jellyfin primary posters for synced items |
 | | `PATCH /api/v1/library/{id}`, `PATCH /api/v1/library/{id}/episodes/{ep_id}` | Update monitoring, quality profile, root folder |
-| | `POST /api/v1/library/{id}/search`, `DELETE /api/v1/library/{id}` | Trigger manual grab or remove item |
+| | `POST /api/v1/library/{id}/search`, `DELETE /api/v1/library/{id}` | Trigger manual grab or safe delete (`?delete_files=`, `delete_torrents=`, `delete_torrent_files=`) |
 | **Downloads & Imports** | `GET /api/v1/downloads`, `POST /api/v1/downloads/{id}/retry`, `DELETE /api/v1/downloads/{id}`, `GET /api/v1/imports` | Inspect torrent states, retry/delete records, view import ledger |
 | **Operations** | `POST /api/v1/operations/sync-jellyfin\|poll-downloads\|process-requests` | Trigger worker cycles on demand |
-| **Settings** | `GET /api/v1/settings`, `PUT /api/v1/settings` | Read (masked secrets) or update runtime configuration |
+| **Settings** | `GET /api/v1/root-folders`, `GET /api/v1/settings`, `PUT /api/v1/settings` | List named root folders; read (masked secrets) or update runtime configuration |
 | | `POST /api/v1/settings/test-jellyfin\|test-qbittorrent\|test-indexer\|preview-naming` | Test service connectivity and preview naming templates |
 
 ---

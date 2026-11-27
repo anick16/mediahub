@@ -26,6 +26,7 @@ from mediahub.integrations.qbittorrent import (
 from mediahub.models.schemas import (
     AvailabilityStatus,
     CreateRequestPayload,
+    DeleteMediaResponse,
     DownloadResponse,
     EpisodeRef,
     EpisodeSummary,
@@ -415,6 +416,11 @@ class MediaOrchestrator:
         if row is None:
             raise ResourceNotFoundError(f"Media item {media_id} not found")
         fields = payload.model_dump(exclude_none=True)
+        if "root_folder" in fields:
+            rf = str(fields["root_folder"]).strip()
+            if not rf or ".." in Path(rf).parts:
+                raise ValueError(f"Invalid root folder: {rf}")
+            fields["root_folder"] = rf.rstrip("/") or "/"
         updated = self.repo.update_media_item(media_id, **fields)
         assert updated is not None
         return self.to_media_response(updated)
@@ -442,10 +448,96 @@ class MediaOrchestrator:
             updated_at=str(updated["updated_at"]),
         )
 
-    def delete_library_item(self, media_id: int) -> bool:
-        if not self.repo.delete_media_item(media_id):
+    async def delete_library_item(
+        self,
+        media_id: int,
+        *,
+        delete_files: bool = False,
+        delete_torrents: bool = False,
+        delete_torrent_files: bool = False,
+    ) -> DeleteMediaResponse:
+        media = self.repo.get_media_item(media_id)
+        if media is None:
             raise ResourceNotFoundError(f"Media item {media_id} not found")
-        return True
+
+        settings = self.get_settings()
+        warnings: list[str] = []
+        deleted_files: list[str] = []
+        deleted_dirs: list[str] = []
+        deleted_torrents = 0
+
+        if delete_files:
+            allowed_roots = [
+                Path(r["path"]) for r in settings.get_root_folders(str(media["media_type"]))
+            ]
+            target_paths: list[Path] = []
+            if media["media_type"] == "movie":
+                if media.get("file_path"):
+                    target_paths.append(Path(str(media["file_path"])))
+            else:
+                for ep in self.repo.list_episodes(media_id):
+                    if ep.get("file_path"):
+                        target_paths.append(Path(str(ep["file_path"])))
+            if target_paths:
+                fs_res = self.importer.delete_media_files(target_paths, allowed_roots)
+                deleted_files = fs_res["deleted_files"]
+                deleted_dirs = fs_res["deleted_dirs"]
+                warnings.extend(fs_res["warnings"])
+
+        if delete_torrents:
+            hashes = list(
+                dict.fromkeys(
+                    str(dl["torrent_hash"]).strip().lower()
+                    for dl in self.repo.list_downloads(media_item_id=media_id)
+                    if str(dl.get("torrent_hash") or "").strip()
+                )
+            )
+            qbit = self.get_qbit_client()
+            if hashes and qbit.is_configured:
+                for thash in hashes:
+                    try:
+                        await qbit.delete_torrent(thash, delete_files=delete_torrent_files)
+                        deleted_torrents += 1
+                    except QBittorrentError as exc:
+                        warnings.append(f"qBittorrent delete failed for {thash}: {exc}")
+
+        self.repo.delete_media_item(media_id)
+
+        jellyfin_refreshed = False
+        if delete_files:
+            jf = self.get_jellyfin_client()
+            if jf.is_configured:
+                try:
+                    await jf.refresh_library()
+                    jellyfin_refreshed = True
+                except JellyfinError as exc:
+                    warnings.append(f"Jellyfin refresh failed: {exc}")
+
+        return DeleteMediaResponse(
+            deleted=True,
+            deleted_files=deleted_files,
+            deleted_dirs=deleted_dirs,
+            deleted_torrents=deleted_torrents,
+            jellyfin_refreshed=jellyfin_refreshed,
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def _resolve_matching_root(
+        path_str: str | None, roots: list[dict[str, Any]], fallback: str
+    ) -> str:
+        if path_str:
+            cleaned = path_str.strip()
+            best = ""
+            for entry in roots:
+                rpath = str(entry["path"]).rstrip("/") or "/"
+                prefix = "/" if rpath == "/" else rpath + "/"
+                if cleaned == rpath or cleaned.startswith(prefix):
+                    if len(rpath) > len(best):
+                        best = rpath
+            if best:
+                return best
+        return fallback.strip().rstrip("/") or "/"
 
     # ------------------------------------------------------------------
     # Requests Workflow
@@ -514,7 +606,24 @@ class MediaOrchestrator:
         backdrop_path = details.backdrop_path if details else payload.backdrop_path
         imdb_id = details.imdb_id if details else None
         tvdb_id = details.tvdb_id if details else None
-        root_folder = settings.movies_root if payload.media_type == "movie" else settings.tv_root
+
+        allowed_roots = settings.get_root_folders(payload.media_type)
+        allowed_paths = {str(r["path"]) for r in allowed_roots}
+        default_root = (
+            (settings.movies_root if payload.media_type == "movie" else settings.tv_root)
+            .strip()
+            .rstrip("/")
+            or "/"
+        )
+        explicit_root: str | None = None
+        if payload.root_folder and payload.root_folder.strip():
+            norm_rf = payload.root_folder.strip().rstrip("/") or "/"
+            if norm_rf not in allowed_paths:
+                raise ValueError(f"Unconfigured root folder: {payload.root_folder}")
+            explicit_root = norm_rf
+            root_folder = norm_rf
+        else:
+            root_folder = default_root
 
         media = self.repo.upsert_media_item(
             media_type=payload.media_type,
@@ -530,6 +639,12 @@ class MediaOrchestrator:
             root_folder=root_folder,
         )
         media_id = int(media["id"])
+        if (
+            explicit_root is not None
+            and media["status"] != "available"
+            and media.get("root_folder") != explicit_root
+        ):
+            media = self.repo.update_media_item(media_id, root_folder=explicit_root) or media
 
         requested_seasons = sorted(set(payload.seasons or []))
         requested_episodes = list(payload.episodes or [])
@@ -1060,6 +1175,8 @@ class MediaOrchestrator:
             return {"skipped": True, "reason": "Jellyfin not configured"}
 
         settings = self.get_settings()
+        movie_roots = settings.get_root_folders("movie")
+        tv_roots = settings.get_root_folders("tv")
         movies = await jf.list_movies()
         series_list = await jf.list_series()
         episodes = await jf.list_episodes()
@@ -1108,7 +1225,7 @@ class MediaOrchestrator:
                     year=year,
                     status="available",
                     quality_profile=settings.default_quality_profile,
-                    root_folder=settings.movies_root,
+                    root_folder=self._resolve_matching_root(path, movie_roots, settings.movies_root),
                     file_path=path,
                 )
                 seen_movie_ids.add(int(created["id"]))
@@ -1153,7 +1270,9 @@ class MediaOrchestrator:
                     year=year,
                     status="missing",
                     quality_profile=settings.default_quality_profile,
-                    root_folder=settings.tv_root,
+                    root_folder=self._resolve_matching_root(
+                        s.get("Path"), tv_roots, settings.tv_root
+                    ),
                 )
                 if jf_id:
                     series_jf_to_local[jf_id] = int(created["id"])

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MediaHub — Unified Media Discovery &amp; Library Automation</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <header class="topbar">
@@ -385,6 +385,14 @@
               <input type="text" name="tv_root" />
             </label>
             <label>
+              <span>Additional Movie Folders (Name=/path, one per line)</span>
+              <textarea name="extra_movie_roots" rows="2" placeholder="Kids Movies=/media/kids_movies"></textarea>
+            </label>
+            <label>
+              <span>Additional TV Folders (Name=/path, one per line)</span>
+              <textarea name="extra_tv_roots" rows="2" placeholder="Anime=/media/anime"></textarea>
+            </label>
+            <label>
               <span>qBittorrent Remote Path Prefix</span>
               <input type="text" name="qbittorrent_remote_path_prefix" placeholder="Optional e.g. /downloads" />
             </label>
@@ -517,6 +525,10 @@
             </select>
           </label>
           <label>
+            <span>Destination Folder</span>
+            <select id="modal-root-folder"></select>
+          </label>
+          <label>
             <span>Requested By</span>
             <input type="text" id="modal-requester" value="admin" />
           </label>
@@ -530,6 +542,42 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" id="modal-cancel">Cancel</button>
         <button class="btn btn-primary" id="modal-submit">Submit Request</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="delete-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+      <div class="modal-header">
+        <div>
+          <h3 id="delete-modal-title">Remove Media</h3>
+          <p class="muted small" id="delete-modal-subtitle"></p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="delete-modal-close">Close</button>
+      </div>
+      <div class="modal-body">
+        <p class="mono small muted" id="delete-modal-path"></p>
+        <div class="checkbox-stack">
+          <label class="checkbox-row">
+            <input type="checkbox" id="delete-files-cb" />
+            <span>Also delete media file(s) &amp; sidecar subtitles from disk</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="delete-torrents-cb" />
+            <span>Also remove linked torrent(s) from qBittorrent</span>
+          </label>
+          <label class="checkbox-row" style="padding-left: 1.5rem;">
+            <input type="checkbox" id="delete-torrent-files-cb" disabled />
+            <span>Also delete torrent payload files in qBittorrent</span>
+          </label>
+        </div>
+        <div class="delete-warning hidden" id="delete-warning">
+          Warning: Deleting files on disk is permanent and cannot be undone.
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="delete-modal-cancel">Cancel</button>
+        <button class="btn btn-danger" id="delete-modal-confirm">Remove</button>
       </div>
     </div>
   </div>
@@ -560,6 +608,6 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

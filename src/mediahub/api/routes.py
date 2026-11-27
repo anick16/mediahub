@@ -17,6 +17,7 @@ from mediahub.models.schemas import (
     AuthStatusResponse,
     ConnectionTestResponse,
     CreateRequestPayload,
+    DeleteMediaResponse,
     DownloadResponse,
     EpisodeSummary,
     HealthResponse,
@@ -31,6 +32,8 @@ from mediahub.models.schemas import (
     NamingPreviewRequest,
     NamingPreviewResponse,
     RequestActionPayload,
+    RootFolderOption,
+    RootFoldersResponse,
     SettingsResponse,
     SettingsUpdatePayload,
     SyncSummaryResponse,
@@ -43,6 +46,7 @@ from mediahub.providers.metadata import (
     MetadataRateLimitError,
 )
 from mediahub.services.auth import SESSION_COOKIE_NAME
+from mediahub.services.importer import PathSafetyError
 from mediahub.services.naming import render_movie_relative_path, render_tv_relative_path
 from mediahub.services.orchestrator import ResourceNotFoundError
 
@@ -306,6 +310,8 @@ async def create_request(
         return await container.orchestrator.create_request(payload)
     except MetadataError as exc:
         raise _map_metadata_error(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post(
@@ -449,6 +455,8 @@ async def update_library_item(
         return container.orchestrator.update_library_item(media_id, payload)
     except ResourceNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.patch(
@@ -481,16 +489,29 @@ async def search_library_item(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
-@router.delete("/api/v1/library/{media_id}", tags=["library"])
+@router.delete(
+    "/api/v1/library/{media_id}",
+    response_model=DeleteMediaResponse,
+    tags=["library"],
+)
 async def delete_library_item(
     media_id: int,
+    delete_files: bool = Query(default=False),
+    delete_torrents: bool = Query(default=False),
+    delete_torrent_files: bool = Query(default=False),
     container: AppContainer = Depends(get_container),
-) -> dict[str, bool]:
+) -> DeleteMediaResponse:
     try:
-        deleted = container.orchestrator.delete_library_item(media_id)
-        return {"deleted": deleted}
+        return await container.orchestrator.delete_library_item(
+            media_id,
+            delete_files=delete_files,
+            delete_torrents=delete_torrents,
+            delete_torrent_files=delete_torrent_files,
+        )
     except ResourceNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PathSafetyError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # ------------------------------------------------------------------
@@ -592,6 +613,17 @@ async def process_requests(
 # ------------------------------------------------------------------
 # Settings & Connection Diagnostics
 # ------------------------------------------------------------------
+
+
+@router.get("/api/v1/root-folders", response_model=RootFoldersResponse, tags=["settings"])
+async def list_root_folders(
+    container: AppContainer = Depends(get_container),
+) -> RootFoldersResponse:
+    eff = container.config_manager.get_effective()
+    return RootFoldersResponse(
+        movie=[RootFolderOption(**r) for r in eff.get_root_folders("movie")],
+        tv=[RootFolderOption(**r) for r in eff.get_root_folders("tv")],
+    )
 
 
 @router.get("/api/v1/settings", response_model=SettingsResponse, tags=["settings"])

@@ -670,3 +670,109 @@ class MediaImporter:
             },
         )
         return result
+
+    def delete_media_files(
+        self, file_paths: list[Path], allowed_roots: list[Path]
+    ) -> dict[str, list[str]]:
+        """Safely delete media files, matching sidecars, and empty leaf folders inside allowed_roots."""
+        resolved_roots: list[Path] = []
+        seen_roots: set[Path] = set()
+        for root in allowed_roots:
+            if not str(root).strip():
+                continue
+            r = root.resolve()
+            if r not in seen_roots:
+                seen_roots.add(r)
+                resolved_roots.append(r)
+
+        if not resolved_roots:
+            raise PathSafetyError("No allowed media root folders configured for deletion")
+
+        deleted_files: list[str] = []
+        deleted_dirs: list[str] = []
+        warnings: list[str] = []
+        seen_deleted_files: set[Path] = set()
+        seen_deleted_dirs: set[Path] = set()
+
+        def _find_owning_root(path_to_check: Path, *, is_symlink: bool) -> Path | None:
+            if ".." in path_to_check.parts:
+                return None
+            check_target = (
+                (path_to_check.parent.resolve() / path_to_check.name)
+                if is_symlink
+                else path_to_check.resolve()
+            )
+            best: Path | None = None
+            for r in resolved_roots:
+                if check_target != r and check_target.is_relative_to(r):
+                    if best is None or len(str(r)) > len(str(best)):
+                        best = r
+            return best
+
+        for raw_path in file_paths:
+            if ".." in raw_path.parts:
+                raise PathSafetyError(f"Path traversal ('..') is forbidden: {raw_path!s}")
+
+            is_link = raw_path.is_symlink()
+            owning_root = _find_owning_root(raw_path, is_symlink=is_link)
+            if owning_root is None:
+                raise PathSafetyError(
+                    f"Deletion path {raw_path!s} is outside configured library roots"
+                )
+
+            if not raw_path.exists() and not is_link:
+                warnings.append(f"File already missing on disk: {raw_path}")
+                continue
+
+            if raw_path.is_dir() and not is_link:
+                raise PathSafetyError(f"Refusing recursive directory deletion: {raw_path!s}")
+
+            raw_path.unlink()
+            if raw_path not in seen_deleted_files:
+                seen_deleted_files.add(raw_path)
+                deleted_files.append(str(raw_path))
+
+            # Clean matching sidecar subtitle files alongside the deleted video
+            parent_dir = raw_path.parent
+            stem_lower = raw_path.stem.lower()
+            if parent_dir.exists() and parent_dir.is_dir():
+                for sib in sorted(parent_dir.iterdir(), key=lambda p: p.name):
+                    if sib.is_dir() and not sib.is_symlink():
+                        continue
+                    if sib.suffix.lower() not in SUBTITLE_EXTENSIONS:
+                        continue
+                    sib_stem = sib.stem.lower()
+                    if sib_stem != stem_lower and not sib_stem.startswith(f"{stem_lower}."):
+                        continue
+                    sib_owner = _find_owning_root(sib, is_symlink=sib.is_symlink())
+                    if sib_owner is None:
+                        continue
+                    sib.unlink()
+                    if sib not in seen_deleted_files:
+                        seen_deleted_files.add(sib)
+                        deleted_files.append(str(sib))
+
+            # Remove up to 2 empty leaf directories (e.g. Season dir -> Series dir, or Movie dir)
+            cur = parent_dir
+            for _ in range(2):
+                cur_resolved = cur.resolve()
+                if cur_resolved == owning_root or not cur_resolved.is_relative_to(owning_root):
+                    break
+                if not cur.is_dir() or cur.is_symlink():
+                    break
+                try:
+                    if any(cur.iterdir()):
+                        break
+                    cur.rmdir()
+                    if cur not in seen_deleted_dirs:
+                        seen_deleted_dirs.add(cur)
+                        deleted_dirs.append(str(cur))
+                except OSError:
+                    break
+                cur = cur.parent
+
+        return {
+            "deleted_files": deleted_files,
+            "deleted_dirs": deleted_dirs,
+            "warnings": warnings,
+        }

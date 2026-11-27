@@ -170,6 +170,7 @@ class CreateRequestPayload(BaseModel):
     poster_path: str | None = None
     backdrop_path: str | None = None
     quality_profile: str | None = None
+    root_folder: str | None = None
     requested_by: str = "user"
     seasons: list[int] | None = None
     episodes: list[EpisodeRef] | None = None
@@ -267,6 +268,8 @@ class SettingsResponse(BaseModel):
     downloads_root: str
     movies_root: str
     tv_root: str
+    extra_movie_roots: str = ""
+    extra_tv_roots: str = ""
     qbittorrent_remote_path_prefix: str
     jellyfin_url: str
     jellyfin_api_key: str
@@ -311,6 +314,8 @@ class SettingsUpdatePayload(BaseModel):
     downloads_root: str | None = None
     movies_root: str | None = None
     tv_root: str | None = None
+    extra_movie_roots: str | None = None
+    extra_tv_roots: str | None = None
     qbittorrent_remote_path_prefix: str | None = None
     jellyfin_url: str | None = None
     jellyfin_api_key: str | None = None
@@ -391,3 +396,23 @@ class AuthStatusResponse(BaseModel):
     auth_enabled: bool
     authenticated: bool
     username: str | None = None
+
+
+class RootFolderOption(BaseModel):
+    name: str
+    path: str
+    is_default: bool = False
+
+
+class RootFoldersResponse(BaseModel):
+    movie: list[RootFolderOption] = Field(default_factory=list)
+    tv: list[RootFolderOption] = Field(default_factory=list)
+
+
+class DeleteMediaResponse(BaseModel):
+    deleted: bool
+    deleted_files: list[str] = Field(default_factory=list)
+    deleted_dirs: list[str] = Field(default_factory=list)
+    deleted_torrents: int = 0
+    jellyfin_refreshed: bool = False
+    warnings: list[str] = Field(default_factory=list)

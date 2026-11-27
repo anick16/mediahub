@@ -66,6 +66,7 @@ class FakeQBittorrent:
     def __init__(self) -> None:
         self.categories: set[str] = set()
         self.torrents: dict[str, dict[str, Any]] = {}
+        self.deleted_torrents: list[tuple[str, bool]] = []
 
     @property
     def is_configured(self) -> bool:
@@ -110,6 +111,10 @@ class FakeQBittorrent:
             wanted = {h.lower() for h in hashes}
             items = [i for i in items if i["hash"].lower() in wanted]
         return items
+
+    async def delete_torrent(self, torrent_hash: str, delete_files: bool = False) -> None:
+        self.deleted_torrents.append((torrent_hash.lower(), delete_files))  # type: ignore[attr-defined]
+        self.torrents.pop(torrent_hash.lower(), None)
 
 
 @pytest.mark.asyncio
@@ -722,3 +727,104 @@ async def test_poll_downloads_imports_auto_removed_torrent_from_disk(
     row_outside = repo.get_download(int(dl_outside["id"]))
     assert row_outside is not None and row_outside["state"] == "removed"
     assert "outside downloads_root" in row_outside["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_multi_root_folders_request_import_sync_and_safe_delete(
+    media_dirs: dict[str, Path],
+    repo: MediaRepository,
+    config_manager: RuntimeConfigManager,
+) -> None:
+    kids_movies = media_dirs["root"] / "media" / "kids_movies"
+    kids_movies.mkdir(parents=True, exist_ok=True)
+    config_manager.update(
+        {
+            "auto_approve_requests": True,
+            "extra_movie_roots": f"Kids Movies={kids_movies}",
+        }
+    )
+
+    jf = FakeJellyfin()
+    qbit = FakeQBittorrent()
+    orch = MediaOrchestrator(
+        repo,
+        config_manager,
+        metadata_provider=MockMetadataProvider(),
+        indexer_provider=MockIndexer(),
+        jellyfin_client=jf,  # type: ignore[arg-type]
+        qbit_client=qbit,  # type: ignore[arg-type]
+    )
+
+    # 1. Request Dune into extra 'Kids Movies' root folder -> downloads & imports there
+    req = await orch.create_request(
+        CreateRequestPayload(
+            media_type="movie",
+            tmdb_id=693134,
+            quality_profile="1080p",
+            root_folder=str(kids_movies),
+        )
+    )
+    assert req.status == "downloading"
+    media = repo.get_media_item(req.media_item_id)
+    assert media is not None and media["root_folder"] == str(kids_movies)
+
+    thash = next(iter(qbit.torrents))
+    dl_dir = media_dirs["downloads"] / "Dune.Part.Two.2024.1080p"
+    dl_dir.mkdir(parents=True)
+    src_video = dl_dir / "Dune.Part.Two.2024.1080p.mkv"
+    src_sub = dl_dir / "Dune.Part.Two.2024.1080p.en.srt"
+    src_video.write_bytes(b"dune-kids-root")
+    src_sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+
+    qbit.torrents[thash].update(
+        {
+            "state": "uploading",
+            "progress": 1.0,
+            "amount_left": 0,
+            "content_path": str(dl_dir),
+            "save_path": str(media_dirs["downloads"]),
+        }
+    )
+
+    poll = await orch.poll_downloads_and_import()
+    assert poll["imported"] == 1
+
+    expected_dir = kids_movies / "Dune - Part Two (2024)"
+    expected_vid = expected_dir / "Dune - Part Two (2024) - 1080p.mkv"
+    expected_sub = expected_dir / "Dune - Part Two (2024) - 1080p.en.srt"
+    assert expected_vid.exists()
+    assert expected_sub.exists()
+
+    # 2. Jellyfin sync assigns matching extra root folder for pre-existing Jellyfin movies
+    jf.movies.append(
+        {
+            "Id": "jf-inception-kids",
+            "Name": "Inception",
+            "ProductionYear": 2010,
+            "ProviderIds": {"Tmdb": "27205"},
+            "Path": str(kids_movies / "Inception (2010)" / "Inception (2010).mkv"),
+        }
+    )
+    await orch.sync_jellyfin_library()
+    synced_inc = repo.get_media_by_tmdb("movie", 27205)
+    assert synced_inc is not None
+    assert synced_inc["root_folder"] == str(kids_movies)
+
+    # 3. Safe delete removes video + sidecar + empty folder + qBittorrent torrent + refreshes JF
+    jf.refresh_calls.clear()
+    del_res = await orch.delete_library_item(
+        req.media_item_id,
+        delete_files=True,
+        delete_torrents=True,
+        delete_torrent_files=False,
+    )
+    assert del_res.deleted is True
+    assert set(del_res.deleted_files) == {str(expected_vid), str(expected_sub)}
+    assert del_res.deleted_dirs == [str(expected_dir)]
+    assert del_res.deleted_torrents == 1
+    assert del_res.jellyfin_refreshed is True
+    assert not expected_vid.exists()
+    assert not expected_dir.exists()
+    assert repo.get_media_item(req.media_item_id) is None
+    assert (thash, False) in qbit.deleted_torrents
+    assert len(jf.refresh_calls) == 1

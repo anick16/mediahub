@@ -367,3 +367,63 @@ def test_import_sidecar_subtitles_and_multi_episode_isolation(
     )
     assert {p.name for p in ep1_subs} == {"Show - S01E01.en.srt", "Show - S01E01.ko.srt"}
     assert (ep1_dest.parent / "Show - S01E01.en.srt").read_text(encoding="utf-8") == "ep1 en"
+
+
+def test_delete_media_files_sidecars_empty_dir_and_path_safety(
+    media_dirs: dict[str, Path], tmp_path: Path
+) -> None:
+    importer = MediaImporter()
+    movies = media_dirs["movies"]
+    kids_movies = media_dirs["root"] / "media" / "kids_movies"
+    kids_movies.mkdir(parents=True, exist_ok=True)
+
+    # 1. Movie + matching sidecar subtitles inside an allowed extra root
+    movie_dir = kids_movies / "Finding Nemo (2003)"
+    movie_dir.mkdir(parents=True)
+    video = movie_dir / "Finding Nemo (2003) - 1080p.mkv"
+    sub_en = movie_dir / "Finding Nemo (2003) - 1080p.en.srt"
+    sub_exact = movie_dir / "Finding Nemo (2003) - 1080p.vtt"
+    unrelated = movie_dir / "Finding Nemo (2003) - 1080p.nfo"
+    video.write_bytes(b"video-bytes")
+    sub_en.write_text("sub en", encoding="utf-8")
+    sub_exact.write_text("sub vtt", encoding="utf-8")
+    unrelated.write_text("keep-only-when-nonempty", encoding="utf-8")
+
+    # Remove unrelated file to verify empty leaf folder cleanup
+    unrelated.unlink()
+
+    res = importer.delete_media_files([video], [movies, kids_movies])
+    assert set(res["deleted_files"]) == {str(video), str(sub_en), str(sub_exact)}
+    assert res["deleted_dirs"] == [str(movie_dir)]
+    assert not video.exists()
+    assert not sub_en.exists()
+    assert not movie_dir.exists()
+    assert kids_movies.exists()
+
+    # 2. Shared non-empty parent directory is preserved
+    shared_dir = movies / "Shared Folder"
+    shared_dir.mkdir(parents=True)
+    m1 = shared_dir / "MovieA.mkv"
+    m2 = shared_dir / "MovieB.mkv"
+    m1.write_bytes(b"a")
+    m2.write_bytes(b"b")
+    res_shared = importer.delete_media_files([m1], [movies])
+    assert res_shared["deleted_files"] == [str(m1)]
+    assert res_shared["deleted_dirs"] == []
+    assert shared_dir.exists()
+    assert m2.exists()
+
+    # 3. Missing file produces warning without failing
+    missing_file = movies / "Missing (2020)" / "Missing.mkv"
+    res_missing = importer.delete_media_files([missing_file], [movies])
+    assert res_missing["deleted_files"] == []
+    assert any("already missing" in w for w in res_missing["warnings"])
+
+    # 4. Path outside allowed roots and root directory itself are rejected
+    outside = tmp_path / "secret.mkv"
+    outside.write_bytes(b"no")
+    with pytest.raises(PathSafetyError):
+        importer.delete_media_files([outside], [movies, kids_movies])
+
+    with pytest.raises(PathSafetyError):
+        importer.delete_media_files([kids_movies], [movies, kids_movies])

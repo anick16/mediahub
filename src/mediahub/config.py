@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
@@ -29,6 +31,8 @@ RUNTIME_EDITABLE_FIELDS: frozenset[str] = frozenset(
         "downloads_root",
         "movies_root",
         "tv_root",
+        "extra_movie_roots",
+        "extra_tv_roots",
         "qbittorrent_remote_path_prefix",
         "jellyfin_url",
         "jellyfin_api_key",
@@ -91,6 +95,8 @@ class Settings(BaseSettings):
     downloads_root: str = "/media/downloads"
     movies_root: str = "/media/movies"
     tv_root: str = "/media/tv"
+    extra_movie_roots: str = ""
+    extra_tv_roots: str = ""
     qbittorrent_remote_path_prefix: str = ""
 
     # Jellyfin
@@ -144,6 +150,51 @@ class Settings(BaseSettings):
     auth_secret_key: str = ""
     auth_session_ttl_hours: int = Field(default=168, ge=1, le=8760)
     auth_cookie_secure: bool = False
+
+    def get_root_folders(self, media_type: str) -> list[dict[str, Any]]:
+        if media_type == "movie":
+            return parse_named_roots(self.movies_root, "Movies", self.extra_movie_roots)
+        return parse_named_roots(self.tv_root, "TV Shows", self.extra_tv_roots)
+
+
+def parse_named_roots(
+    default_path: str, default_label: str, extra_raw: str
+) -> list[dict[str, Any]]:
+    """Parse primary root folder plus comma/newline-separated 'Name=/path' extra folders."""
+
+    def _norm(raw: str) -> str:
+        cleaned = raw.strip()
+        if not cleaned:
+            return ""
+        return cleaned.rstrip("/") or "/"
+
+    results: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+
+    primary = _norm(default_path)
+    if primary:
+        results.append({"name": default_label, "path": primary, "is_default": True})
+        seen_paths.add(primary)
+
+    for chunk in re.split(r"[\r\n,]+", extra_raw or ""):
+        entry = chunk.strip()
+        if not entry:
+            continue
+        if "=" in entry:
+            label_part, path_part = entry.split("=", 1)
+            label = label_part.strip()
+            path = _norm(path_part)
+        else:
+            path = _norm(entry)
+            label = ""
+        if not path or ".." in Path(path).parts or path in seen_paths:
+            continue
+        if not label:
+            label = Path(path).name or path
+        results.append({"name": label, "path": path, "is_default": False})
+        seen_paths.add(path)
+
+    return results
 
 
 class RuntimeConfigManager:

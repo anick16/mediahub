@@ -85,6 +85,9 @@ class _StubQBittorrent:
             and (not hashes or t["hash"].lower() in {h.lower() for h in hashes})
         ]
 
+    async def delete_torrent(self, torrent_hash: str, delete_files: bool = False) -> None:
+        self.torrents.pop(torrent_hash.lower(), None)
+
 
 def test_api_end_to_end_endpoints(media_dirs: dict[str, Path], test_settings: Settings) -> None:
     jf = _StubJellyfin()
@@ -104,8 +107,10 @@ def test_api_end_to_end_endpoints(media_dirs: dict[str, Path], test_settings: Se
         assert "MediaHub" in home.text
         assert 'data-tab="requests"' in home.text
         assert 'id="ready-section"' in home.text
+        assert 'id="modal-root-folder"' in home.text
+        assert 'id="delete-modal"' in home.text
         assert 'id="auth-screen"' in home.text
-        assert "/static/app.js?v=11" in home.text
+        assert "/static/app.js?v=12" in home.text
         assert client.get("/static/styles.css").status_code == 200
         assert client.get("/static/app.js").status_code == 200
 
@@ -157,6 +162,25 @@ def test_api_end_to_end_endpoints(media_dirs: dict[str, Path], test_settings: Se
         persisted_settings = client.get("/api/v1/settings").json()
         assert persisted_settings["max_movie_size_gb"] == 6.5
         assert persisted_settings["prefer_x265"] is True
+
+        # Root folders API & extra named folders persistence
+        kids_dir = media_dirs["root"] / "media" / "kids_movies"
+        kids_dir.mkdir(parents=True, exist_ok=True)
+        client.put("/api/v1/settings", json={"extra_movie_roots": f"Kids Movies={kids_dir}"})
+        rf_res = client.get("/api/v1/root-folders")
+        assert rf_res.status_code == 200
+        movie_roots = rf_res.json()["movie"]
+        assert any(r["name"] == "Kids Movies" and r["path"] == str(kids_dir) for r in movie_roots)
+
+        bad_rf_req = client.post(
+            "/api/v1/requests",
+            json={
+                "media_type": "movie",
+                "tmdb_id": 27205,
+                "root_folder": "/nonexistent/outside",
+            },
+        )
+        assert bad_rf_req.status_code == 422
 
         # Re-saving with masked value keeps real secret intact
         r_set2 = client.put(
@@ -302,3 +326,17 @@ def test_api_end_to_end_endpoints(media_dirs: dict[str, Path], test_settings: Se
         assert rej.status_code == 200
         assert rej.json()["status"] == "rejected"
         assert client.delete(f"/api/v1/requests/{req2_id}").json()["deleted"] is True
+
+        # Safe delete removes imported Inception video + sidecar subtitle from disk
+        inc_lib_item = client.get("/api/v1/library", params={"media_type": "movie"}).json()[0]
+        assert Path(inc_lib_item["file_path"]).exists()
+        del_media = client.delete(
+            f"/api/v1/library/{inc_lib_item['id']}",
+            params={"delete_files": "true"},
+        )
+        assert del_media.status_code == 200
+        del_body = del_media.json()
+        assert del_body["deleted"] is True
+        assert any(p.endswith(".mkv") for p in del_body["deleted_files"])
+        assert any(p.endswith(".en.srt") for p in del_body["deleted_files"])
+        assert not Path(inc_lib_item["file_path"]).exists()

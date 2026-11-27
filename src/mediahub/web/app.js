@@ -19,6 +19,8 @@
     readyItems: [],
     readyFilter: "all",
     readyExpanded: false,
+    rootFolders: { movie: [], tv: [] },
+    deleteModalItem: null,
     authEnabled: false,
     authenticated: false,
     dashboardStarted: false,
@@ -781,12 +783,52 @@
     });
   }
 
+  async function loadRootFolders() {
+    try {
+      const data = await api("/api/v1/root-folders");
+      state.rootFolders = {
+        movie: Array.isArray(data && data.movie) ? data.movie : [],
+        tv: Array.isArray(data && data.tv) ? data.tv : [],
+      };
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  function populateModalRootFolders(mediaType, preferredPath) {
+    const sel = document.getElementById("modal-root-folder");
+    if (!sel) return;
+    const folders = state.rootFolders[mediaType] || [];
+    sel.innerHTML = "";
+    if (!folders.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = mediaType === "movie" ? "Movies (Default)" : "TV Shows (Default)";
+      sel.appendChild(opt);
+      return;
+    }
+    folders.forEach((folder) => {
+      const opt = document.createElement("option");
+      opt.value = folder.path;
+      opt.textContent = `${folder.name} (${folder.path})`;
+      if (preferredPath ? folder.path === preferredPath : folder.is_default) {
+        opt.selected = true;
+      }
+      sel.appendChild(opt);
+    });
+  }
+
   async function openRequestModal(item) {
     const seq = ++state.modalSeq;
     const initAvail = item.availability || item.status || "missing";
     state.modalItem = { ...item, availability: initAvail };
     state.selectedSeasons.clear();
     state.selectedEpisodes.clear();
+
+    if (!(state.rootFolders[item.media_type] || []).length) {
+      await loadRootFolders();
+    }
+    populateModalRootFolders(item.media_type, item.root_folder || null);
 
     const titleEl = document.getElementById("modal-title");
     const taglineEl = document.getElementById("modal-tagline");
@@ -938,6 +980,10 @@
       quality_profile: document.getElementById("modal-quality").value,
       requested_by: document.getElementById("modal-requester").value.trim() || "admin",
     };
+    const rootSel = document.getElementById("modal-root-folder");
+    if (rootSel && rootSel.value) {
+      payload.root_folder = rootSel.value;
+    }
     if (item.media_type === "tv") {
       if (state.selectedEpisodes.size > 0) {
         payload.episodes = Array.from(state.selectedEpisodes.values());
@@ -1190,7 +1236,37 @@
 
         const tdPath = document.createElement("td");
         tdPath.className = "mono muted";
-        tdPath.textContent = item.file_path || item.root_folder || "—";
+        const typeFolders = state.rootFolders[item.media_type] || [];
+        if (typeFolders.length > 1 && item.status !== "available") {
+          const rfSel = document.createElement("select");
+          typeFolders.forEach((f) => {
+            const opt = document.createElement("option");
+            opt.value = f.path;
+            opt.textContent = `${f.name} (${f.path})`;
+            if (item.root_folder === f.path) opt.selected = true;
+            rfSel.appendChild(opt);
+          });
+          rfSel.addEventListener("change", async () => {
+            try {
+              await api(`/api/v1/library/${item.id}`, {
+                method: "PATCH",
+                body: JSON.stringify({ root_folder: rfSel.value }),
+              });
+              item.root_folder = rfSel.value;
+              toast(`Updated folder for ${item.title}`, "success");
+            } catch (err) {
+              toast(err.message, "error");
+            }
+          });
+          tdPath.appendChild(rfSel);
+          if (item.file_path) {
+            const fpDiv = document.createElement("div");
+            fpDiv.textContent = item.file_path;
+            tdPath.appendChild(fpDiv);
+          }
+        } else {
+          tdPath.textContent = item.file_path || item.root_folder || "—";
+        }
 
         const tdActions = document.createElement("td");
         tdActions.className = "row-actions";
@@ -1226,15 +1302,7 @@
         const delBtn = document.createElement("button");
         delBtn.className = "btn btn-danger btn-sm";
         delBtn.textContent = "Remove";
-        delBtn.addEventListener("click", async () => {
-          try {
-            await api(`/api/v1/library/${item.id}`, { method: "DELETE" });
-            toast(`Removed ${item.title}`);
-            loadLibrary();
-          } catch (err) {
-            toast(err.message, "error");
-          }
-        });
+        delBtn.addEventListener("click", () => openDeleteModal(item));
 
         tdActions.append(searchBtn, delBtn);
         tr.append(tdTitle, tdType, tdYear, tdStatus, tdMon, tdQuality, tdPath, tdActions);
@@ -1525,6 +1593,7 @@
       });
       toast("Settings saved", "success");
       await loadSettings();
+      await loadRootFolders();
       await refreshHealth();
       await loadReadyMedia();
     } catch (err) {
@@ -1747,6 +1816,97 @@
     }
   });
 
+  function updateDeleteModalWarning() {
+    const delFiles = document.getElementById("delete-files-cb").checked;
+    const delTorrents = document.getElementById("delete-torrents-cb").checked;
+    const delTorrentFilesEl = document.getElementById("delete-torrent-files-cb");
+    const warningEl = document.getElementById("delete-warning");
+    if (delTorrentFilesEl) {
+      delTorrentFilesEl.disabled = !delTorrents;
+      if (!delTorrents) delTorrentFilesEl.checked = false;
+    }
+    const delTorrentFiles = Boolean(delTorrentFilesEl && delTorrentFilesEl.checked);
+    if (warningEl) {
+      warningEl.classList.toggle("hidden", !delFiles && !delTorrentFiles);
+    }
+  }
+
+  function openDeleteModal(item) {
+    state.deleteModalItem = item;
+    document.getElementById("delete-modal-title").textContent =
+      `Remove ${item.title}${item.year ? ` (${item.year})` : ""}`;
+    document.getElementById("delete-modal-subtitle").textContent =
+      `${item.media_type.toUpperCase()} · Status: ${item.status}`;
+    document.getElementById("delete-modal-path").textContent =
+      item.file_path || item.root_folder || "No file path recorded";
+
+    document.getElementById("delete-files-cb").checked = false;
+    document.getElementById("delete-torrents-cb").checked = false;
+    document.getElementById("delete-torrent-files-cb").checked = false;
+    updateDeleteModalWarning();
+    document.getElementById("delete-modal").classList.remove("hidden");
+  }
+
+  function closeDeleteModal() {
+    state.deleteModalItem = null;
+    document.getElementById("delete-modal").classList.add("hidden");
+  }
+
+  async function confirmDeleteMedia() {
+    const item = state.deleteModalItem;
+    if (!item) return;
+    const delFiles = document.getElementById("delete-files-cb").checked;
+    const delTorrents = document.getElementById("delete-torrents-cb").checked;
+    const delTorrentFiles = document.getElementById("delete-torrent-files-cb").checked;
+    const btn = document.getElementById("delete-modal-confirm");
+    btn.disabled = true;
+    btn.textContent = "Removing...";
+
+    try {
+      const qs = new URLSearchParams({
+        delete_files: String(delFiles),
+        delete_torrents: String(delTorrents),
+        delete_torrent_files: String(delTorrentFiles),
+      });
+      const res = await api(`/api/v1/library/${item.id}?${qs.toString()}`, {
+        method: "DELETE",
+      });
+      const parts = [`Removed ${item.title}`];
+      if (res.deleted_files && res.deleted_files.length) {
+        parts.push(`deleted ${res.deleted_files.length} file(s)`);
+      }
+      if (res.deleted_torrents) {
+        parts.push(`removed ${res.deleted_torrents} torrent(s)`);
+      }
+      toast(parts.join(" · "), "success");
+      if (res.warnings && res.warnings.length) {
+        toast(res.warnings[0], "error");
+      }
+      closeDeleteModal();
+      loadLibrary();
+      loadReadyMedia();
+      loadRequests();
+      if (state.activeTab === "downloads") loadDownloadsAndImports();
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Remove";
+    }
+  }
+
+  document.getElementById("delete-files-cb").addEventListener("change", updateDeleteModalWarning);
+  document.getElementById("delete-torrents-cb").addEventListener("change", updateDeleteModalWarning);
+  document.getElementById("delete-torrent-files-cb").addEventListener("change", updateDeleteModalWarning);
+  document.getElementById("delete-modal-close").addEventListener("click", closeDeleteModal);
+  document.getElementById("delete-modal-cancel").addEventListener("click", closeDeleteModal);
+  document.getElementById("delete-modal-confirm").addEventListener("click", confirmDeleteMedia);
+  document.getElementById("delete-modal").addEventListener("click", (e) => {
+    if (e.target && e.target.id === "delete-modal") {
+      closeDeleteModal();
+    }
+  });
+
   document.getElementById("modal-close").addEventListener("click", closeRequestModal);
   document.getElementById("modal-cancel").addEventListener("click", closeRequestModal);
   document.getElementById("modal-submit").addEventListener("click", submitModalRequest);
@@ -1756,14 +1916,19 @@
     }
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !document.getElementById("request-modal").classList.contains("hidden")) {
-      closeRequestModal();
+    if (e.key === "Escape") {
+      if (!document.getElementById("delete-modal").classList.contains("hidden")) {
+        closeDeleteModal();
+      } else if (!document.getElementById("request-modal").classList.contains("hidden")) {
+        closeRequestModal();
+      }
     }
   });
 
   function startDashboard() {
     hideAuthScreen();
     refreshHealth();
+    loadRootFolders();
     loadReadyMedia();
     if (!state.dashboardStarted) {
       state.dashboardStarted = true;
