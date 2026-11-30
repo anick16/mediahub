@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mediahub"
-version = "0.1.0"
+version = "0.2.0"
 description = "Consolidated self-hosted media discovery, request, and library automation service."
 readme = "README.md"
 license = { file = "LICENSE" }
