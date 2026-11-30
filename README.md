@@ -356,6 +356,7 @@ If qBittorrent mounts the same host root at a different container path (for exam
       reverse_proxy 127.0.0.1:8095
   }
   ```
+- **Client IPs behind a proxy (`TRUSTED_PROXIES`, optional):** Login rate limiting is per client IP. By default MediaHub uses the first `X-Forwarded-For` entry as-is, which is fine on a home LAN but lets a client fake its address to dodge the limit. If MediaHub is reachable from the internet, set `TRUSTED_PROXIES` to your proxy's address or network (in Docker bridge mode, the Docker network range, e.g. `172.16.0.0/12`): `X-Forwarded-For` is then honoured only from those peers, and only the address your proxy appended is used.
 
 ---
 
@@ -462,6 +463,7 @@ All settings are configurable via environment variables / `.env`, and runtime-ed
 | `AUTH_SECRET_KEY` | `""` *(auto)* | Optional HMAC session signing secret (auto-generated & stored in DB if empty) |
 | `AUTH_SESSION_TTL_HOURS` | `168` | Session cookie lifetime in hours (`168` = 7 days) |
 | `AUTH_COOKIE_SECURE` | `false` | Force `Secure` cookie flag (also auto-enabled over HTTPS / `X-Forwarded-Proto: https`) |
+| `TRUSTED_PROXIES` | `""` | Optional comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for login rate limiting (empty = first `X-Forwarded-For` entry used as-is, as before; set it for internet-facing setups) |
 
 ---
 
@@ -499,6 +501,10 @@ pip install -e ".[dev]"
 
 # Run the full unit and integration test suite
 pytest -v
+
+# Run the same suite against PostgreSQL (needs pip install -e ".[dev,postgres]").
+# WARNING: the database's public schema is dropped and recreated for every test.
+MEDIAHUB_TEST_POSTGRES_URL=postgresql://user:pass@localhost:5432/mediahub_test pytest -v
 
 # Run locally in zero-dependency mock mode
 METADATA_PROVIDER=mock INDEXER_PROVIDER=mock \

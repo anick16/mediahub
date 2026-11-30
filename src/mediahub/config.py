@@ -152,6 +152,10 @@ class Settings(BaseSettings):
     auth_secret_key: str = ""
     auth_session_ttl_hours: int = Field(default=168, ge=1, le=8760)
     auth_cookie_secure: bool = False
+    # Comma/space-separated IPs or CIDRs of reverse proxies allowed to set X-Forwarded-For.
+    # Empty (default) keeps the original behaviour: the first X-Forwarded-For entry is
+    # trusted as-is. Set it on internet-facing deployments so clients cannot spoof it.
+    trusted_proxies: str = ""
 
     def get_root_folders(self, media_type: str) -> list[dict[str, Any]]:
         if media_type == "movie":

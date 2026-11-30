@@ -43,6 +43,43 @@ jobs:
       - name: Check frontend JavaScript syntax
         run: node --check src/mediahub/web/app.js
 
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mediahub_test
+          POSTGRES_USER: mediahub
+          POSTGRES_PASSWORD: mediahub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mediahub -d mediahub_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MEDIAHUB_TEST_POSTGRES_URL: postgresql://mediahub:mediahub@localhost:5432/mediahub_test
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package with PostgreSQL extra and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,postgres]"
+
+      - name: Run pytest against PostgreSQL
+        run: pytest -v
+
   docker-smoke:
     runs-on: ubuntu-latest
     steps:

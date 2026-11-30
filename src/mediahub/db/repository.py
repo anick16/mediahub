@@ -895,6 +895,15 @@ class MediaRepository:
         except Exception:
             return None
 
+    def purge_expired_cache(self) -> int:
+        """Delete expired metadata_cache rows; returns how many were removed.
+
+        expires_at is always written by set_cache as a UTC isoformat() string, which
+        sorts chronologically as text, so a string comparison works on both backends.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        return self.db.execute("DELETE FROM metadata_cache WHERE expires_at <= ?", (now,))
+
     def set_cache(self, cache_key: str, payload: Any, ttl_seconds: int) -> None:
         expires_at = (datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat()
         payload_json = json.dumps(payload)

@@ -104,6 +104,7 @@ class TMDBClient(MetadataProvider):
         max_retries: int = 3,
         max_backoff: float = 10.0,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        mem_cache_max_entries: int = 500,
     ) -> None:
         self.api_key = api_key.strip()
         self.repository = repository
@@ -114,6 +115,7 @@ class TMDBClient(MetadataProvider):
         self.max_backoff = max_backoff
         self._sleep = sleep_fn
         self._mem_cache: dict[str, tuple[float, Any]] = {}
+        self._mem_cache_max_entries = mem_cache_max_entries
 
     def _get_cached(self, cache_key: str) -> Any | None:
         now = time.monotonic()
@@ -127,12 +129,25 @@ class TMDBClient(MetadataProvider):
         if self.repository is not None:
             db_payload = self.repository.get_cache(cache_key)
             if db_payload is not None:
-                self._mem_cache[cache_key] = (now + min(self.cache_ttl, 300), db_payload)
+                self._mem_put(cache_key, now + min(self.cache_ttl, 300), db_payload)
                 return db_payload
         return None
 
+    def _mem_put(self, cache_key: str, expires_at: float, payload: Any) -> None:
+        """Store in the in-memory cache, bounded so one-off searches cannot grow it forever."""
+        cache = self._mem_cache
+        cache.pop(cache_key, None)  # re-insert at the end (newest)
+        if len(cache) >= self._mem_cache_max_entries:
+            now = time.monotonic()
+            for key in [k for k, (exp, _) in cache.items() if exp <= now]:
+                del cache[key]
+            # Still full: evict the oldest insertions (dicts keep insertion order)
+            while len(cache) >= self._mem_cache_max_entries:
+                del cache[next(iter(cache))]
+        cache[cache_key] = (expires_at, payload)
+
     def _set_cached(self, cache_key: str, payload: Any, ttl_seconds: int) -> None:
-        self._mem_cache[cache_key] = (time.monotonic() + ttl_seconds, payload)
+        self._mem_put(cache_key, time.monotonic() + ttl_seconds, payload)
         if self.repository is not None:
             self.repository.set_cache(cache_key, payload, ttl_seconds)
 
