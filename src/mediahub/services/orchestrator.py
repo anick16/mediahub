@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -99,6 +100,12 @@ class MediaOrchestrator:
         self._cached_qbit: tuple[tuple[Any, ...], QBittorrentClient] | None = None
         self._cached_metadata: tuple[tuple[Any, ...], MetadataProvider] | None = None
 
+        # Serialize each background job so the worker loops and the equivalent manual
+        # API actions never run the same job concurrently (duplicate grabs/imports).
+        self._request_lock = asyncio.Lock()
+        self._poll_lock = asyncio.Lock()
+        self._sync_lock = asyncio.Lock()
+
     def get_settings(self) -> Settings:
         return self.config_manager.get_effective()
 
@@ -166,6 +173,38 @@ class MediaOrchestrator:
         )
         self._cached_qbit = (key, client)
         return client
+
+    def recover_interrupted_work(self) -> dict[str, int]:
+        """Reset rows left in transient states by a crash or restart mid-operation.
+
+        A download in ``importing`` or a request in ``searching`` is only ever in that state
+        while a job is actively running. At startup no job is running, so such rows were
+        interrupted and would otherwise never be picked up again by the worker loops.
+        """
+        downloads_reset = 0
+        for dl in self.repo.list_downloads(states=["importing"]):
+            self.repo.update_download(
+                int(dl["id"]),
+                state="completed",
+                error_message="Import interrupted by restart; retrying",
+            )
+            downloads_reset += 1
+
+        requests_reset = 0
+        for req in self.repo.list_requests(status="searching"):
+            self.repo.update_request(
+                int(req["id"]),
+                status="approved",
+                notes="Search interrupted by restart; retrying",
+            )
+            requests_reset += 1
+
+        if downloads_reset or requests_reset:
+            logger.warning(
+                "Recovered work interrupted by a previous shutdown",
+                extra={"downloads_reset": downloads_reset, "requests_reset": requests_reset},
+            )
+        return {"downloads_reset": downloads_reset, "requests_reset": requests_reset}
 
     async def aclose(self) -> None:
         if self._cached_qbit is not None:
@@ -756,7 +795,12 @@ class MediaOrchestrator:
         self.repo.update_request(request_id, status="approved", notes="Retrying request")
         return await self.process_request(request_id)
 
-    def reject_request(self, request_id: int, *, notes: str = "") -> MediaRequestResponse:
+    async def reject_request(self, request_id: int, *, notes: str = "") -> MediaRequestResponse:
+        # Wait for any in-flight search so its final status cannot overwrite the rejection.
+        async with self._request_lock:
+            return self._reject_request_locked(request_id, notes=notes)
+
+    def _reject_request_locked(self, request_id: int, *, notes: str = "") -> MediaRequestResponse:
         req = self.repo.get_request(request_id)
         if req is None:
             raise ResourceNotFoundError(f"Request {request_id} not found")
@@ -898,9 +942,38 @@ class MediaOrchestrator:
         )
 
     async def process_request(self, request_id: int) -> MediaRequestResponse:
-        req = self.repo.get_request(request_id)
-        if req is None:
-            raise ResourceNotFoundError(f"Request {request_id} not found")
+        """Search for and grab releases for an approved request.
+
+        Serialized by a lock, and a no-op unless the request is still ``approved`` when the
+        lock is acquired: a background batch may hold a stale list while the request is
+        processed, rejected, or deleted through the API in the meantime.
+        """
+        async with self._request_lock:
+            req = self.repo.get_request(request_id)
+            if req is None:
+                raise ResourceNotFoundError(f"Request {request_id} not found")
+            if req["status"] != "approved":
+                return self.to_request_response(req)
+            try:
+                return await self._process_request_locked(request_id, req)
+            except Exception as exc:
+                if isinstance(exc, ResourceNotFoundError):
+                    raise
+                # Never leave the request stranded in 'searching'; the worker retries it.
+                logger.exception(
+                    "Unexpected error processing request", extra={"request_id": request_id}
+                )
+                if self.repo.get_request(request_id) is not None:
+                    self.repo.update_request(
+                        request_id,
+                        status="approved",
+                        notes=f"Search/grab deferred after unexpected error: {exc}",
+                    )
+                raise
+
+    async def _process_request_locked(
+        self, request_id: int, req: dict[str, Any]
+    ) -> MediaRequestResponse:
 
         settings = self.get_settings()
         qbit = self.get_qbit_client()
@@ -1108,12 +1181,21 @@ class MediaOrchestrator:
         approved = self.repo.list_requests(status="approved")
         processed = 0
         downloading = 0
+        errors = 0
         for req in approved:
-            res = await self.process_request(int(req["id"]))
+            try:
+                res = await self.process_request(int(req["id"]))
+            except ResourceNotFoundError:
+                continue  # deleted while the batch was running
+            except Exception:
+                # Already logged and reset to 'approved' by process_request; keep going so
+                # one bad request cannot starve the rest of the batch.
+                errors += 1
+                continue
             processed += 1
             if res.status == "downloading":
                 downloading += 1
-        return {"processed": processed, "downloading": downloading}
+        return {"processed": processed, "downloading": downloading, "errors": errors}
 
     async def manual_search_and_grab(self, media_id: int) -> dict[str, Any]:
         media = self.repo.get_media_item(media_id)
@@ -1170,6 +1252,10 @@ class MediaOrchestrator:
     # ------------------------------------------------------------------
 
     async def sync_jellyfin_library(self) -> dict[str, Any]:
+        async with self._sync_lock:
+            return await self._sync_jellyfin_library_locked()
+
+    async def _sync_jellyfin_library_locked(self) -> dict[str, Any]:
         jf = self.get_jellyfin_client()
         if not jf.is_configured:
             return {"skipped": True, "reason": "Jellyfin not configured"}
@@ -1485,6 +1571,12 @@ class MediaOrchestrator:
     async def poll_downloads_and_import(
         self, *, missing_grace_seconds: float = 60.0
     ) -> dict[str, Any]:
+        async with self._poll_lock:
+            return await self._poll_downloads_locked(missing_grace_seconds=missing_grace_seconds)
+
+    async def _poll_downloads_locked(
+        self, *, missing_grace_seconds: float = 60.0
+    ) -> dict[str, Any]:
         qbit = self.get_qbit_client()
         if not qbit.is_configured:
             return {"skipped": True, "reason": "qBittorrent not configured"}
@@ -1649,6 +1741,29 @@ class MediaOrchestrator:
     async def _import_completed_download(
         self, download: dict[str, Any], settings: Settings
     ) -> bool:
+        # Filesystem work (hardlinks, renames, and multi-GB copy fallbacks) runs in a worker
+        # thread so it never blocks the event loop serving the UI, API, and /health.
+        media = await asyncio.to_thread(self._import_completed_download_sync, download, settings)
+        if media is None:
+            return False
+
+        # Trigger Jellyfin library scan without failing a succeeded import
+        jf = self.get_jellyfin_client()
+        if jf.is_configured:
+            try:
+                await jf.refresh_library(media.get("jellyfin_item_id"))
+            except JellyfinError as exc:
+                logger.warning(
+                    "Jellyfin library refresh failed after import; will reconcile on next sync",
+                    extra={"media_id": int(media["id"]), "error": str(exc)},
+                )
+
+        return True
+
+    def _import_completed_download_sync(
+        self, download: dict[str, Any], settings: Settings
+    ) -> dict[str, Any] | None:
+        """Import a completed download's files. Returns the media row on success, else None."""
         download_id = int(download["id"])
         media_id = int(download["media_item_id"])
         media = self.repo.get_media_item(media_id)
@@ -1656,7 +1771,7 @@ class MediaOrchestrator:
             self.repo.update_download(
                 download_id, state="failed", error_message="Linked media item not found"
             )
-            return False
+            return None
 
         self.repo.update_download(download_id, state="importing", error_message="")
         downloads_root = Path(settings.downloads_root)
@@ -1801,11 +1916,19 @@ class MediaOrchestrator:
             self.repo.update_download(download_id, state="imported", error_message="")
             self._reconcile_request_after_import(download.get("request_id"), media_id)
 
-        except (PathSafetyError, ImportErrorBase, OSError, ValueError) as exc:
-            logger.error(
-                "Post-download import failed",
-                extra={"download_id": download_id, "error": str(exc)},
-            )
+        except Exception as exc:
+            # Expected failures (path safety, missing files, I/O) log concisely; anything
+            # else gets a traceback. Either way the download must leave 'importing'.
+            if isinstance(exc, (PathSafetyError, ImportErrorBase, OSError, ValueError)):
+                logger.error(
+                    "Post-download import failed",
+                    extra={"download_id": download_id, "error": str(exc)},
+                )
+            else:
+                logger.exception(
+                    "Unexpected error during post-download import",
+                    extra={"download_id": download_id},
+                )
             self.repo.update_download(
                 download_id,
                 state="failed",
@@ -1822,20 +1945,9 @@ class MediaOrchestrator:
                 status="failed",
                 error_message=str(exc),
             )
-            return False
+            return None
 
-        # Trigger Jellyfin library scan without failing a succeeded import
-        jf = self.get_jellyfin_client()
-        if jf.is_configured:
-            try:
-                await jf.refresh_library(media.get("jellyfin_item_id"))
-            except JellyfinError as exc:
-                logger.warning(
-                    "Jellyfin library refresh failed after import; will reconcile on next sync",
-                    extra={"media_id": media_id, "error": str(exc)},
-                )
-
-        return True
+        return media
 
     def _reconcile_request_after_import(
         self, request_id: int | None, media_id: int
@@ -1867,6 +1979,16 @@ class MediaOrchestrator:
             raise ResourceNotFoundError(f"Download {download_id} not found")
 
         settings = self.get_settings()
+        async with self._poll_lock:
+            await self._retry_download_locked(download_id, dl, settings)
+
+        latest = self.repo.get_download(download_id)
+        assert latest is not None
+        return self.to_download_response(latest)
+
+    async def _retry_download_locked(
+        self, download_id: int, dl: dict[str, Any], settings: Settings
+    ) -> None:
         if float(dl.get("progress") or 0.0) >= 0.9999 or dl.get("content_path"):
             update_fields: dict[str, Any] = {"state": "completed", "error_message": ""}
             if dl.get("state") == "removed" and dl.get("content_path"):
@@ -1878,11 +2000,7 @@ class MediaOrchestrator:
             await self._import_completed_download(updated, settings)
         else:
             self.repo.update_download(download_id, state="queued", error_message="")
-            await self.poll_downloads_and_import()
-
-        latest = self.repo.get_download(download_id)
-        assert latest is not None
-        return self.to_download_response(latest)
+            await self._poll_downloads_locked()
 
     def delete_download(self, download_id: int) -> bool:
         if not self.repo.delete_download(download_id):

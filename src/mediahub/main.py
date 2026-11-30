@@ -69,6 +69,8 @@ def create_app(
             qbit_client=qbit_client,
         )
         worker_manager = WorkerManager(orchestrator, config_manager)
+        # No job is running yet, so any 'importing'/'searching' rows were interrupted.
+        orchestrator.recover_interrupted_work()
 
         app_instance.state.container = AppContainer(
             db=db,
