@@ -203,20 +203,25 @@ def test_auth_login_rate_limiting(media_dirs: dict[str, Path], tmp_path: Path) -
         assert _login(client, "s3cret-password", xff="198.51.100.7, 203.0.113.5") == 429
 
 
-def test_rate_limit_ignores_spoofed_forwarded_for_from_untrusted_peer(
+def test_rate_limit_uses_forwarded_for_when_trusted_proxies_unset(
     media_dirs: dict[str, Path], tmp_path: Path
 ) -> None:
-    # No TRUSTED_PROXIES: X-Forwarded-For must be ignored entirely
+    # Default (no TRUSTED_PROXIES): original behaviour, first X-Forwarded-For entry wins
     app = create_app(
         _make_auth_settings(media_dirs, tmp_path),
         metadata_provider=MockMetadataProvider(),
         indexer_provider=MockIndexer(),
     )
-    with TestClient(app, client=("198.51.100.20", 50000)) as client:
-        # Rotating the header on every attempt must not reset the per-IP counter
-        for i in range(10):
-            assert _login(client, "wrong", xff=f"203.0.113.{i}") == 401
-        assert _login(client, "s3cret-password", xff="203.0.113.250") == 429
+    with TestClient(app, client=("192.168.1.10", 50000)) as client:
+        for _ in range(10):
+            assert _login(client, "wrong", xff="203.0.113.5, 192.168.1.10") == 401
+        assert _login(client, "s3cret-password", xff="203.0.113.5") == 429
+
+        # Another client behind the same proxy is unaffected
+        assert _login(client, "s3cret-password", xff="203.0.113.99") == 200
+
+        # Without the header the direct peer address is used
+        assert _login(client, "s3cret-password") == 200
 
 
 def test_rate_limit_ignores_forwarded_for_from_peer_outside_trusted_proxies(

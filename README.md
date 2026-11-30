@@ -356,7 +356,7 @@ If qBittorrent mounts the same host root at a different container path (for exam
       reverse_proxy 127.0.0.1:8095
   }
   ```
-- **Client IPs behind a proxy (`TRUSTED_PROXIES`):** Login rate limiting is per client IP. MediaHub only honours `X-Forwarded-For` from peers listed in `TRUSTED_PROXIES`, so clients cannot spoof their address to dodge the limit. In bridge mode the proxy's traffic arrives from the Docker network gateway, so set `TRUSTED_PROXIES` to that network (e.g. `172.16.0.0/12`); otherwise every user shares the proxy's IP and one attacker's failed logins lock everyone out. In host network mode with a proxy on the same machine, Uvicorn already resolves client IPs for loopback (`127.0.0.1`), so no setting is needed.
+- **Client IPs behind a proxy (`TRUSTED_PROXIES`, optional):** Login rate limiting is per client IP. By default MediaHub uses the first `X-Forwarded-For` entry as-is, which is fine on a home LAN but lets a client fake its address to dodge the limit. If MediaHub is reachable from the internet, set `TRUSTED_PROXIES` to your proxy's address or network (in Docker bridge mode, the Docker network range, e.g. `172.16.0.0/12`): `X-Forwarded-For` is then honoured only from those peers, and only the address your proxy appended is used.
 
 ---
 
@@ -463,7 +463,7 @@ All settings are configurable via environment variables / `.env`, and runtime-ed
 | `AUTH_SECRET_KEY` | `""` *(auto)* | Optional HMAC session signing secret (auto-generated & stored in DB if empty) |
 | `AUTH_SESSION_TTL_HOURS` | `168` | Session cookie lifetime in hours (`168` = 7 days) |
 | `AUTH_COOKIE_SECURE` | `false` | Force `Secure` cookie flag (also auto-enabled over HTTPS / `X-Forwarded-Proto: https`) |
-| `TRUSTED_PROXIES` | `""` | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for login rate limiting (empty = header ignored) |
+| `TRUSTED_PROXIES` | `""` | Optional comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for login rate limiting (empty = first `X-Forwarded-For` entry used as-is, as before; set it for internet-facing setups) |
 
 ---
 

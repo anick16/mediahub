@@ -195,22 +195,28 @@ class AuthManager:
     def extract_client_ip(self, request: Request) -> str:
         """Return the client address used for login rate limiting.
 
-        X-Forwarded-For is only honoured when the direct peer is a configured trusted
-        proxy; otherwise any client could rotate the header to dodge the rate limit.
-        The header is read right to left, skipping trusted proxy hops, so the first
-        untrusted address is the one the outermost trusted proxy actually saw. Entries
-        further left were supplied by the client and are never trusted.
+        Without TRUSTED_PROXIES (the default), the first X-Forwarded-For entry is used
+        as-is. This suits a home LAN behind a single proxy, but a client can spoof the
+        header to dodge the rate limit.
+
+        With TRUSTED_PROXIES set, the header is honoured only when the direct peer is a
+        trusted proxy, and is read right to left skipping trusted hops, so the first
+        untrusted address (the one the outermost trusted proxy saw) is used and
+        client-supplied entries further left are ignored.
         """
         peer = request.client.host if request.client else "unknown"
-        if not self._trusted_proxies or not self._is_trusted_proxy(peer):
-            return peer
-
         hops = [
             hop.strip()
             for header in request.headers.getlist("x-forwarded-for")
             for hop in header.split(",")
             if hop.strip()
         ]
+
+        if not self._trusted_proxies:
+            return hops[0] if hops else peer
+
+        if not self._is_trusted_proxy(peer):
+            return peer
         for hop in reversed(hops):
             if not self._is_trusted_proxy(hop):
                 return hop
