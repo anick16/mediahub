@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Iterator
 
@@ -29,12 +30,29 @@ def media_dirs(tmp_path: Path) -> dict[str, Path]:
     }
 
 
+# Set to a throwaway PostgreSQL database URL to run the shared-fixture tests against
+# PostgreSQL instead of SQLite. Its public schema is dropped and recreated per test.
+POSTGRES_TEST_URL = os.environ.get("MEDIAHUB_TEST_POSTGRES_URL", "").strip()
+
+
+def reset_postgres_schema(url: str) -> None:
+    import psycopg
+
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
+
 @pytest.fixture()
 def test_settings(media_dirs: dict[str, Path]) -> Settings:
-    db_file = media_dirs["config"] / "mediahub.db"
+    if POSTGRES_TEST_URL:
+        reset_postgres_schema(POSTGRES_TEST_URL)
+        database_url = POSTGRES_TEST_URL
+    else:
+        database_url = f"sqlite:///{media_dirs['config'] / 'mediahub.db'}"
     return Settings(
         enable_workers=False,
-        database_url=f"sqlite:///{db_file}",
+        database_url=database_url,
         downloads_root=str(media_dirs["downloads"]),
         movies_root=str(media_dirs["movies"]),
         tv_root=str(media_dirs["tv"]),

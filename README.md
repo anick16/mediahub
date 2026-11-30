@@ -502,6 +502,10 @@ pip install -e ".[dev]"
 # Run the full unit and integration test suite
 pytest -v
 
+# Run the same suite against PostgreSQL (needs pip install -e ".[dev,postgres]").
+# WARNING: the database's public schema is dropped and recreated for every test.
+MEDIAHUB_TEST_POSTGRES_URL=postgresql://user:pass@localhost:5432/mediahub_test pytest -v
+
 # Run locally in zero-dependency mock mode
 METADATA_PROVIDER=mock INDEXER_PROVIDER=mock \
 DATABASE_URL=sqlite:///./local.db \

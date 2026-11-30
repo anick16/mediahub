@@ -100,7 +100,10 @@ class Database:
                 "Install with: pip install 'mediahub[postgres]'"
             ) from exc
 
-        conn = psycopg.connect(self.database_url, row_factory=dict_row, autocommit=False)
+        # Autocommit: every statement commits on its own, so plain reads never leave the
+        # session 'idle in transaction' and a failed statement cannot poison later ones.
+        # Multi-statement work opts into a transaction explicitly (see initialize()).
+        conn = psycopg.connect(self.database_url, row_factory=dict_row, autocommit=True)
         self._pg_conn = conn
         return conn
 
@@ -142,24 +145,20 @@ class Database:
                         "CREATE TABLE IF NOT EXISTS schema_migrations "
                         "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
                     )
-                    conn.commit()
                     cur.execute("SELECT version FROM schema_migrations")
                     applied = {str(r["version"]) for r in cur.fetchall()}
 
                     for version, _, postgres_sql in MIGRATIONS:
                         if version in applied:
                             continue
-                        try:
+                        # Each migration applies atomically (rolled back on any error)
+                        with conn.transaction():
                             for stmt in _split_statements(postgres_sql):
                                 cur.execute(stmt)
                             cur.execute(
                                 "INSERT INTO schema_migrations (version, applied_at) VALUES (%s, %s)",
                                 (version, utcnow_iso()),
                             )
-                            conn.commit()
-                        except Exception:
-                            conn.rollback()
-                            raise
 
             logger.info("Database initialized", extra={"backend": self.backend})
 
@@ -171,15 +170,9 @@ class Database:
                     cur = conn.execute(sql, tuple(params))
                     return cur.rowcount
             pg_sql = _translate_qmarks_to_percent(sql)
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(pg_sql, tuple(params))
-                    rowcount = cur.rowcount
-                conn.commit()
-                return rowcount
-            except Exception:
-                conn.rollback()
-                raise
+            with conn.cursor() as cur:
+                cur.execute(pg_sql, tuple(params))
+                return cur.rowcount
 
     def fetchone(self, sql: str, params: Sequence[Any] = ()) -> dict[str, Any] | None:
         with self._lock:
@@ -218,17 +211,12 @@ class Database:
             pg_sql = _translate_qmarks_to_percent(sql.rstrip().rstrip(";"))
             if "RETURNING" not in pg_sql.upper():
                 pg_sql = f"{pg_sql} RETURNING id"
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(pg_sql, tuple(params))
-                    row = cur.fetchone()
-                conn.commit()
-                if not row or "id" not in row:
-                    raise RuntimeError("Insert statement did not return id")
-                return int(row["id"])
-            except Exception:
-                conn.rollback()
-                raise
+            with conn.cursor() as cur:
+                cur.execute(pg_sql, tuple(params))
+                row = cur.fetchone()
+            if not row or "id" not in row:
+                raise RuntimeError("Insert statement did not return id")
+            return int(row["id"])
 
     def ping(self) -> bool:
         try:
