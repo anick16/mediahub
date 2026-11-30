@@ -346,7 +346,7 @@ async def reject_request(
 ) -> MediaRequestResponse:
     body = payload or RequestActionPayload()
     try:
-        return container.orchestrator.reject_request(request_id, notes=body.notes)
+        return await container.orchestrator.reject_request(request_id, notes=body.notes)
     except ResourceNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
