@@ -206,6 +206,13 @@ class MediaOrchestrator:
             )
         return {"downloads_reset": downloads_reset, "requests_reset": requests_reset}
 
+    async def purge_expired_cache(self) -> dict[str, int]:
+        """Remove expired TMDB responses from the metadata_cache table."""
+        removed = await asyncio.to_thread(self.repo.purge_expired_cache)
+        if removed:
+            logger.info("Purged expired metadata cache rows", extra={"removed": removed})
+        return {"removed": removed}
+
     async def aclose(self) -> None:
         if self._cached_qbit is not None:
             await self._cached_qbit[1].aclose()

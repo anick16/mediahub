@@ -13,6 +13,8 @@ from mediahub.services.orchestrator import MediaOrchestrator
 
 logger = logging.getLogger(__name__)
 
+_CACHE_CLEANUP_INTERVAL_SECONDS = 3600
+
 
 class WorkerManager:
     """Coordinates periodic sync, request-processing, and download-import background loops."""
@@ -30,6 +32,7 @@ class WorkerManager:
             "jellyfin_sync": {"running": False, "last_run_at": None, "last_error": None},
             "download_poll": {"running": False, "last_run_at": None, "last_error": None},
             "request_processor": {"running": False, "last_run_at": None, "last_error": None},
+            "cache_cleanup": {"running": False, "last_run_at": None, "last_error": None},
         }
 
     def status_snapshot(self) -> dict[str, dict[str, Any]]:
@@ -103,6 +106,15 @@ class WorkerManager:
                     initial_delay=4.0,
                 ),
                 name="mediahub-request-processor",
+            ),
+            asyncio.create_task(
+                self._run_loop(
+                    "cache_cleanup",
+                    self.orchestrator.purge_expired_cache,
+                    lambda: _CACHE_CLEANUP_INTERVAL_SECONDS,
+                    initial_delay=10.0,
+                ),
+                name="mediahub-cache-cleanup",
             ),
         ]
         logger.info("Background worker loops started")
