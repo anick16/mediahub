@@ -6,8 +6,11 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
 import math
+import re
 import secrets
 import threading
 import time
@@ -19,9 +22,37 @@ if TYPE_CHECKING:
     from mediahub.config import Settings
     from mediahub.db.repository import MediaRepository
 
+logger = logging.getLogger(__name__)
+
 SESSION_COOKIE_NAME = "mediahub_session"
 _RATE_LIMIT_WINDOW_SECONDS = 300.0
 _MAX_FAILURES_PER_WINDOW = 10
+
+_IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def parse_trusted_proxies(raw: str) -> list[_IPNetwork]:
+    """Parse comma/space-separated IPs and CIDRs; invalid entries are logged and skipped."""
+    networks: list[_IPNetwork] = []
+    for entry in re.split(r"[\s,]+", raw or ""):
+        if not entry:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid TRUSTED_PROXIES entry", extra={"entry": entry})
+    return networks
+
+
+def _parse_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+    # Treat IPv4-mapped IPv6 (::ffff:10.0.0.1) as the IPv4 address it wraps
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
 
 
 class AuthManager:
@@ -32,6 +63,7 @@ class AuthManager:
         self._password = settings.auth_password
         self._ttl_hours = int(settings.auth_session_ttl_hours)
         self._cookie_secure = bool(settings.auth_cookie_secure)
+        self._trusted_proxies = parse_trusted_proxies(settings.trusted_proxies)
         self._lock = threading.RLock()
         self._failures: dict[str, list[float]] = {}
         self._secret_key = ""
@@ -156,12 +188,34 @@ class AuthManager:
             return cookie_user
         return self.verify_basic_auth(request.headers.get("authorization"))
 
-    @staticmethod
-    def extract_client_ip(request: Request) -> str:
-        xff = request.headers.get("x-forwarded-for", "").strip()
-        if xff:
-            return xff.split(",")[0].strip() or "unknown"
-        return request.client.host if request.client else "unknown"
+    def _is_trusted_proxy(self, value: str) -> bool:
+        ip = _parse_ip(value)
+        return ip is not None and any(ip in net for net in self._trusted_proxies)
+
+    def extract_client_ip(self, request: Request) -> str:
+        """Return the client address used for login rate limiting.
+
+        X-Forwarded-For is only honoured when the direct peer is a configured trusted
+        proxy; otherwise any client could rotate the header to dodge the rate limit.
+        The header is read right to left, skipping trusted proxy hops, so the first
+        untrusted address is the one the outermost trusted proxy actually saw. Entries
+        further left were supplied by the client and are never trusted.
+        """
+        peer = request.client.host if request.client else "unknown"
+        if not self._trusted_proxies or not self._is_trusted_proxy(peer):
+            return peer
+
+        hops = [
+            hop.strip()
+            for header in request.headers.getlist("x-forwarded-for")
+            for hop in header.split(",")
+            if hop.strip()
+        ]
+        for hop in reversed(hops):
+            if not self._is_trusted_proxy(hop):
+                return hop
+        # Every hop was a trusted proxy (or there was no header): use the leftmost one.
+        return hops[0] if hops else peer
 
     def check_rate_limit(self, client_ip: str) -> tuple[bool, int]:
         now = time.monotonic()

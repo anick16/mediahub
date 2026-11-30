@@ -20,6 +20,7 @@ def _make_auth_settings(
     auth_username: str = "admin",
     auth_password: str = "s3cret-password",
     auth_secret_key: str = "",
+    trusted_proxies: str = "",
 ) -> Settings:
     return Settings(
         enable_workers=False,
@@ -34,6 +35,7 @@ def _make_auth_settings(
         auth_username=auth_username,
         auth_password=auth_password,
         auth_secret_key=auth_secret_key,
+        trusted_proxies=trusted_proxies,
     )
 
 
@@ -165,20 +167,26 @@ def test_auth_cookie_session_basic_auth_and_password_rotation(
         assert rotated_client.get("/api/v1/settings").status_code == 401
 
 
+def _login(client: TestClient, password: str, xff: str | None = None) -> int:
+    headers = {"X-Forwarded-For": xff} if xff else {}
+    resp = client.post(
+        "/api/v1/auth/login",
+        headers=headers,
+        json={"username": "admin", "password": password},
+    )
+    return resp.status_code
+
+
 def test_auth_login_rate_limiting(media_dirs: dict[str, Path], tmp_path: Path) -> None:
     app = create_app(
-        _make_auth_settings(media_dirs, tmp_path),
+        _make_auth_settings(media_dirs, tmp_path, trusted_proxies="10.0.0.0/8"),
         metadata_provider=MockMetadataProvider(),
         indexer_provider=MockIndexer(),
     )
-    with TestClient(app) as client:
+    # Requests arrive via a trusted reverse proxy at 10.0.0.2
+    with TestClient(app, client=("10.0.0.2", 50000)) as client:
         for _ in range(10):
-            resp = client.post(
-                "/api/v1/auth/login",
-                headers={"X-Forwarded-For": "203.0.113.5"},
-                json={"username": "admin", "password": "wrong"},
-            )
-            assert resp.status_code == 401
+            assert _login(client, "wrong", xff="203.0.113.5") == 401
 
         blocked = client.post(
             "/api/v1/auth/login",
@@ -188,10 +196,38 @@ def test_auth_login_rate_limiting(media_dirs: dict[str, Path], tmp_path: Path) -
         assert blocked.status_code == 429
         assert int(blocked.headers["retry-after"]) >= 1
 
-        # Different client IP is unaffected
-        other_ip = client.post(
-            "/api/v1/auth/login",
-            headers={"X-Forwarded-For": "203.0.113.99"},
-            json={"username": "admin", "password": "s3cret-password"},
-        )
-        assert other_ip.status_code == 200
+        # Different client IP behind the same proxy is unaffected
+        assert _login(client, "s3cret-password", xff="203.0.113.99") == 200
+
+        # A client-supplied entry to the left of the proxy-appended address is ignored
+        assert _login(client, "s3cret-password", xff="198.51.100.7, 203.0.113.5") == 429
+
+
+def test_rate_limit_ignores_spoofed_forwarded_for_from_untrusted_peer(
+    media_dirs: dict[str, Path], tmp_path: Path
+) -> None:
+    # No TRUSTED_PROXIES: X-Forwarded-For must be ignored entirely
+    app = create_app(
+        _make_auth_settings(media_dirs, tmp_path),
+        metadata_provider=MockMetadataProvider(),
+        indexer_provider=MockIndexer(),
+    )
+    with TestClient(app, client=("198.51.100.20", 50000)) as client:
+        # Rotating the header on every attempt must not reset the per-IP counter
+        for i in range(10):
+            assert _login(client, "wrong", xff=f"203.0.113.{i}") == 401
+        assert _login(client, "s3cret-password", xff="203.0.113.250") == 429
+
+
+def test_rate_limit_ignores_forwarded_for_from_peer_outside_trusted_proxies(
+    media_dirs: dict[str, Path], tmp_path: Path
+) -> None:
+    app = create_app(
+        _make_auth_settings(media_dirs, tmp_path, trusted_proxies="10.0.0.2, not-an-ip"),
+        metadata_provider=MockMetadataProvider(),
+        indexer_provider=MockIndexer(),
+    )
+    with TestClient(app, client=("192.168.1.50", 50000)) as client:
+        for i in range(10):
+            assert _login(client, "wrong", xff=f"203.0.113.{i}") == 401
+        assert _login(client, "s3cret-password", xff="203.0.113.250") == 429
