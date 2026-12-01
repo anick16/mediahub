@@ -8,6 +8,12 @@
 
 It ships as **one Python/FastAPI service**, **one responsive web dashboard**, and **one unified database** (SQLite in WAL mode by default, or PostgreSQL), running in a lightweight (~62 MB compressed / ~50 MiB RAM) non-root Docker container.
 
+<p align="center">
+  <img src="docs/demo.gif" alt="MediaHub demo: request a movie, watch it download and import, and it appears in Ready to Watch" width="960" />
+  <br />
+  <sub>Request → download → hardlink import → Ready to Watch (mock mode with a simulated qBittorrent)</sub>
+</p>
+
 > **Authentication & Security:** Enable built-in login anytime by setting `AUTH_USERNAME` and `AUTH_PASSWORD` in `.env` (uses signed `HttpOnly` session cookies, HTTP Basic Auth for API scripts, and per-IP login rate limiting). If left unset, keep MediaHub inside a trusted LAN/VPN or behind reverse-proxy auth.
 
 ---
