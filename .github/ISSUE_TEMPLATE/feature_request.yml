@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest an improvement or a missing feature
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem or workflow first. A solution is optional.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: How could MediaHub help? If you use Radarr, Sonarr or Jellyseerr for this today, say how it works there.
+    validations:
+      required: false
