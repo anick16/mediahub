@@ -24,7 +24,7 @@ postgres = [
     "psycopg[binary]>=3.2,<4.0",
 ]
 dev = [
-    "pytest>=8.3",
+    "pytest>=9.2.0",
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
 ]
