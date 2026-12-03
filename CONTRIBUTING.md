@@ -30,8 +30,27 @@ uvicorn mediahub.main:app --reload --port 8080
 Run the full test suite and verify frontend JS syntax before pushing:
 
 ```bash
+ruff check src tests
 pytest -v
 node --check src/mediahub/web/app.js
 ```
+
+To also run the suite against PostgreSQL (this **drops and recreates** the database's `public` schema
+for every test, so use a throwaway database):
+
+```bash
+pip install -e ".[dev,postgres]"
+MEDIAHUB_TEST_POSTGRES_URL=postgresql://user:pass@localhost:5432/mediahub_test pytest -v
+```
+
+## AI-assisted contributions
+
+AI tools are welcome. Please read, run and understand every change you submit, note in the pull
+request that a tool helped, and keep its `Co-Authored-By` trailer on the commit. Add or update tests for
+behaviour changes, and update `CHANGELOG.md` for anything users will notice.
+
+## Reporting security problems
+
+Please use private reporting, not a public issue. See [SECURITY.md](SECURITY.md).
 
 Note: Do not commit `.env`, `config/`, `data/`, or any `*.db*` files.

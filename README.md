@@ -66,6 +66,11 @@ It ships as **one Python/FastAPI service**, **one responsive web dashboard**, an
   - [REST API Overview](#rest-api-overview)
   - [Local Development & Testing](#local-development--testing)
   - [Troubleshooting](#troubleshooting)
+- [Project Status, Security & Disclosure](#project-status-security--disclosure)
+  - [Project status & current limitations](#project-status--current-limitations)
+  - [Security notes](#security-notes)
+  - [How this project is built](#how-this-project-is-built)
+  - [Legal](#legal)
 - [Contributing & License](#contributing--license)
 
 ---
@@ -528,6 +533,54 @@ uvicorn mediahub.main:app --reload --port 8080
 - **Connection refused / timeout to `host.docker.internal`:** If UFW or firewall rules block traffic from Docker bridge subnets to host-networked Jellyfin/qBittorrent, either allow the Docker bridge subnet in UFW or switch MediaHub to `network_mode: "host"` in `docker-compose.yml` (using `127.0.0.1` URLs).
 - **TMDB errors in Discover:** Set `TMDB_API_KEY` in `.env` (or Settings UI), or set `METADATA_PROVIDER=mock` to use the built-in catalog.
 - **Running safely alongside existing Radarr/Sonarr:** Keep `AUTO_APPROVE_REQUESTS=false` while testing; MediaHub isolates its torrents under `mediahub-movies` / `mediahub-tv` categories and `mediahub` tags.
+
+---
+
+## Project Status, Security & Disclosure
+
+### Project status & current limitations
+
+MediaHub is young (first release: November 2026). Expect rough edges, read the
+[changelog](CHANGELOG.md) before upgrading, and pin a version tag (for example
+`ghcr.io/anick16/mediahub:0.2`) if you want to choose when to upgrade. It does not yet replace everything
+Radarr, Sonarr and Jellyseerr do. Today it does **not**:
+
+- **Support more than one user.** There is one admin login from `.env`, with no per-user accounts, roles or request limits.
+- **Watch for new episodes.** A request is searched when it is approved (and retried while it stays approved). Newly aired episodes and missing movies are not monitored automatically.
+- **Support other download clients or media servers.** qBittorrent and Jellyfin are the only ones. Usenet results are skipped, and there is no Plex or Emby support.
+- **Upgrade or blocklist releases.** A release is chosen once; there is no automatic upgrade to a better one later and no blocklist for bad releases.
+- **Send notifications.**
+- **Handle every naming edge case.** Only the first `SxxExx` number in a filename is recognised, so multi-episode files and absolute (anime-style) numbering are not handled.
+- **Import an existing Radarr or Sonarr setup.** Items already in Jellyfin are matched by the library sync, but history and settings are not imported.
+
+Under consideration: Jellyfin sign-in with per-user requests, automatic episode monitoring, and notifications.
+
+### Security notes
+
+MediaHub holds the credentials for your Jellyfin server, qBittorrent client, indexer and TMDB account, and it can
+write and delete files in your media folders. Before exposing it beyond your home network:
+
+- **Login is off by default.** Set `AUTH_USERNAME` and `AUTH_PASSWORD` in `.env` to turn it on.
+- **Saved keys are stored unencrypted** in the database (`/config/mediahub.db`). Protect that folder as you would the keys.
+- **Use HTTPS and `TRUSTED_PROXIES`** behind a reverse proxy, and do not publish the port directly to the internet.
+
+See [SECURITY.md](SECURITY.md) for the full checklist and how to report a vulnerability privately.
+
+### How this project is built
+
+MediaHub is developed with the help of AI coding assistants, mainly [Claude Code](https://claude.com/claude-code).
+Commits made with AI assistance carry a `Co-Authored-By` trailer, so you can see which ones with `git log`.
+
+What that means in practice:
+
+- Changes land through pull requests that the maintainer reviews and merges. Every pull request runs the CI suite: tests on Python 3.12 and 3.13, a full run against PostgreSQL, linting, and a Docker boot check.
+- There are over 60 automated tests, including ones for import path safety, authentication, concurrency and database behaviour.
+- Please read the code and the security notes before giving it your API keys. Review and bug reports are welcome.
+
+### Legal
+
+MediaHub does not host, index or provide any media. It automates your own Jellyfin, qBittorrent and indexer setup.
+You are responsible for what you download and for following the laws that apply to you.
 
 ---
 

@@ -1,0 +1,55 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. **Please remove API keys, passwords and personal paths from anything you paste.**
+  - type: input
+    id: version
+    attributes:
+      label: MediaHub version
+      description: Shown at `/health`, or the image tag you run.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Request ...
+        2. Open the Downloads tab ...
+    validations:
+      required: false
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - SQLite (default)
+        - PostgreSQL
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Docker or bare metal, bridge or host networking, Jellyfin/qBittorrent/Prowlarr versions, and whether downloads and library share one mount.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `docker logs mediahub`, with secrets removed.
+      render: shell
+    validations:
+      required: false
